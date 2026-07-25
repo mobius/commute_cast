@@ -1,0 +1,10 @@
+{
+  "name": "CommuteCast",
+  "short_name": "CommuteCast",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4efe6",
+  "theme_color": "#174f3a",
+  "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml"}]
+}
+

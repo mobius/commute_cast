@@ -1,0 +1,40 @@
+services:
+  app:
+    build: .
+    container_name: commute-cast
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/data
+    ports:
+      - "8787:8787"
+    networks:
+      - commute-cast
+
+  caddy:
+    image: caddy:2.10-alpine
+    container_name: commute-cast-caddy
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      COMMUTECAST_DOMAIN: ${COMMUTECAST_DOMAIN:-commutecast.home.arpa}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - commute-cast
+
+networks:
+  commute-cast:
+
+volumes:
+  caddy_data:
+  caddy_config:

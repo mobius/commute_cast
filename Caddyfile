@@ -1,0 +1,10 @@
+{$COMMUTECAST_DOMAIN:commutecast.home.arpa} {
+  tls internal
+  encode zstd gzip
+  reverse_proxy app:8787
+  header {
+    X-Content-Type-Options nosniff
+    Referrer-Policy no-referrer
+  }
+}
+

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f4efe6" />
+    <title>CommuteCast</title>
+    <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/static/manifest.webmanifest" />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="CommuteCast 首页">
+        <span class="brand-mark">CC</span>
+        <span>CommuteCast</span>
+      </a>
+      <div class="top-actions">
+        <span id="schedule" class="schedule">每天 08:00</span>
+        <button id="settingsButton" class="icon-button" aria-label="偏好与订阅设置">设置</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <p class="eyebrow">YOUR MORNING LISTEN</p>
+          <h1>半小时，听点<br /><em>真正值得的。</em></h1>
+          <p class="hero-copy">DeepSeek 在你出门前读完候选内容。你只需要选一个，戴上耳机。</p>
+        </div>
+        <aside class="cluster-card" aria-label="本地模型状态">
+          <span id="clusterDot" class="status-dot"></span>
+          <div>
+            <strong id="clusterStatus">正在连接本地模型</strong>
+            <small id="clusterModel">spark0 + spark1 · TP=2</small>
+          </div>
+        </aside>
+      </section>
+
+      <section class="list-section">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">TODAY'S SHORTLIST</p>
+            <h2 id="todayTitle">今日推荐</h2>
+          </div>
+          <button id="refreshButton" class="secondary-button">刷新并重新分析</button>
+        </div>
+        <div id="notice" class="notice" hidden></div>
+        <div id="recommendations" class="recommendation-grid" aria-live="polite">
+          <div class="empty-state">正在读取今天的推荐…</div>
+        </div>
+      </section>
+    </main>
+
+    <section id="playerDock" class="player-dock" hidden aria-label="播放器">
+      <div class="now-playing">
+        <img id="playerImage" alt="" />
+        <div>
+          <small id="playerPodcast"></small>
+          <strong id="playerTitle"></strong>
+        </div>
+      </div>
+      <audio id="podcastPlayer" controls preload="metadata"></audio>
+      <div class="player-actions">
+        <button class="reaction" data-action="like" aria-label="喜欢">喜欢</button>
+        <button id="voiceButton" class="voice-button">开始语音讨论</button>
+        <button class="reaction" data-action="dislike" aria-label="不喜欢">不喜欢</button>
+      </div>
+      <div id="voiceStatus" class="voice-status">播放过程中可随时与 ChatGPT 讨论。建议佩戴耳机。</div>
+      <div id="liveTranscript" class="live-transcript" hidden></div>
+      <audio id="assistantAudio" autoplay></audio>
+    </section>
+
+    <dialog id="settingsDialog">
+      <form id="settingsForm">
+        <div class="dialog-heading">
+          <div>
+            <p class="eyebrow">TASTE PROFILE</p>
+            <h2>让推荐更像你</h2>
+          </div>
+          <button id="closeSettings" type="button" class="icon-button" aria-label="关闭">关闭</button>
+        </div>
+        <label>
+          你的偏好
+          <textarea id="preferences" rows="6" required></textarea>
+          <small>可以写喜欢的主题、语言、风格，以及明确不想听的内容。</small>
+        </label>
+        <label>
+          Podcast RSS，每行一个
+          <textarea id="feedUrls" rows="8" placeholder="https://example.com/feed.xml"></textarea>
+          <small>带明确时长的短节目和长节目都会进入候选池，时长会显示在推荐卡片上。</small>
+        </label>
+        <label>
+          AI 讨论音色
+          <select id="voice">
+            <optgroup label="普通话女声">
+              <option value="zf_xiaobei">小北</option>
+              <option value="zf_xiaoni">小妮</option>
+              <option value="zf_xiaoxiao">晓晓</option>
+              <option value="zf_xiaoyi">小艺</option>
+            </optgroup>
+            <optgroup label="普通话男声">
+              <option value="zm_yunjian">云健</option>
+              <option value="zm_yunxi">云希</option>
+              <option value="zm_yunxia">云夏</option>
+              <option value="zm_yunyang">云扬</option>
+            </optgroup>
+            <optgroup label="英语女声">
+              <option value="af_heart">Heart（美式）</option>
+              <option value="af_bella">Bella（美式）</option>
+              <option value="bf_emma">Emma（英式）</option>
+            </optgroup>
+            <optgroup label="英语男声">
+              <option value="am_michael">Michael（美式）</option>
+              <option value="am_fenrir">Fenrir（美式）</option>
+              <option value="bm_george">George（英式）</option>
+            </optgroup>
+          </select>
+          <small>音色权重首次使用时会由 Spark2 自动下载。</small>
+        </label>
+        <div class="dialog-actions">
+          <span id="saveStatus"></span>
+          <button type="submit" class="primary-button">保存并生成今天的推荐</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>

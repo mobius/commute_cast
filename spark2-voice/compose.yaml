@@ -1,0 +1,22 @@
+services:
+  voice:
+    build: .
+    container_name: spark2-voice
+    restart: unless-stopped
+    gpus: all
+    environment:
+      ASR_MODEL: ${ASR_MODEL:-openai/whisper-large-v3-turbo}
+      ASR_LANGUAGE: ${ASR_LANGUAGE:-}
+      TTS_DEFAULT_VOICE: ${TTS_DEFAULT_VOICE:-zf_xiaobei}
+      HF_HOME: /models/huggingface
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+    ports:
+      - "8790:8790"
+    volumes:
+      - ./models:/models
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8790/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 10m
