@@ -30,7 +30,7 @@ function stepfunTurn(input: {
   audio: string;
   instructions: string;
   voice: string;
-}) {
+}, onEvent: (event: Record<string, unknown>) => void) {
   const apiKey = process.env.STEPFUN_API_KEY;
   if (!apiKey) throw new Error("STEPFUN_API_KEY is not configured");
   const model = process.env.STEPFUN_REALTIME_MODEL || "stepaudio-2.5-realtime";
@@ -42,20 +42,25 @@ function stepfunTurn(input: {
       `${realtimeUrl}?model=${encodeURIComponent(model)}`,
       { headers: { Authorization: `Bearer ${apiKey}` } },
     );
-    const audioChunks: Buffer[] = [];
     let transcript = "";
     let question = "";
     let started = false;
+    let responseDone = false;
+    let finishTimer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
     const timeout = setTimeout(() => {
       socket.terminate();
       reject(new Error("StepFun Realtime timed out"));
     }, 90000);
     const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timeout);
+      if (finishTimer) clearTimeout(finishTimer);
       socket.close();
       if (error) reject(error);
       else resolve({
-        audio: Buffer.concat(audioChunks).toString("base64"),
+        audio: "",
         transcript: transcript.trim(),
         question: question.trim(),
       });
@@ -82,17 +87,20 @@ function stepfunTurn(input: {
         socket.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
         socket.send(JSON.stringify({ type: "response.create" }));
       } else if (type === "response.audio.delta" && typeof event.delta === "string") {
-        audioChunks.push(Buffer.from(event.delta, "base64"));
+        onEvent({ type: "audio", audio: event.delta });
       } else if (
         (type === "response.audio_transcript.delta" || type === "response.text.delta")
         && typeof event.delta === "string"
       ) {
         transcript += event.delta;
+        onEvent({ type: "answer_delta", delta: event.delta });
       } else if (
         type === "conversation.item.input_audio_transcription.completed"
         && typeof event.transcript === "string"
       ) {
         question = event.transcript;
+        onEvent({ type: "question", question });
+        if (responseDone) finish();
       } else if (type === "conversation.item.created") {
         const item = event.item as {
           role?: string;
@@ -100,9 +108,12 @@ function stepfunTurn(input: {
         } | undefined;
         if (item?.role === "user") {
           question = item.content?.map((part) => part.transcript || part.text || "").join("") || question;
+          if (question) onEvent({ type: "question", question });
         }
       } else if (type === "response.done") {
-        finish();
+        responseDone = true;
+        if (question) finish();
+        else finishTimer = setTimeout(() => finish(), 600);
       } else if (type === "error") {
         const detail = event.error as { message?: string } | undefined;
         finish(new Error(detail?.message || "StepFun Realtime error"));
@@ -123,21 +134,42 @@ export async function POST(request: Request) {
       String(episode.transcript_blob_url),
       input.positionSeconds,
     );
-    const result = await stepfunTurn({
-      audio: input.audio,
-      voice: input.voice,
-      instructions: [
-        "你是用户的播客共同收听者。用自然、简洁的中文语音回答，通常不超过10秒。",
-        "先回应问题，再指出节目依据或值得继续思考之处。不要输出思考过程。",
-        `节目：${episode.podcast_title} — ${episode.title}`,
-        `当前位置附近字幕：\n${context || "暂无字幕"}`,
-      ].join("\n\n"),
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        const emit = (event: Record<string, unknown>) => {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        };
+        void stepfunTurn({
+          audio: input.audio,
+          voice: input.voice,
+          instructions: [
+            "你是用户的播客共同收听者。用自然、简洁的中文语音回答，通常不超过10秒。",
+            "先回应问题，再指出节目依据或值得继续思考之处。不要输出思考过程。",
+            `节目：${episode.podcast_title} — ${episode.title}`,
+            `当前位置附近字幕：\n${context || "暂无字幕"}`,
+          ].join("\n\n"),
+        }, emit).then((result) => {
+          emit({ type: "done", question: result.question, answer: result.transcript });
+          controller.close();
+        }).catch((error) => {
+          const message = error instanceof Error ? error.message : "Voice discussion failed";
+          emit({
+            type: "error",
+            error: /\b402\b/.test(message)
+              ? "StepFun API 返回 402：请检查账户余额、Realtime 模型权限与 API Key 的计费状态。"
+              : message,
+          });
+          controller.close();
+        });
+      },
     });
-    return Response.json({
-      ...result,
-      audioFormat: "pcm16",
-      sampleRate: 24000,
-      provider: "stepfun",
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+      },
     });
   } catch (error) {
     console.error("StepFun voice discussion failed", error);

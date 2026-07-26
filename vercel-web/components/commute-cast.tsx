@@ -148,8 +148,7 @@ export function CommuteCast() {
       }
     }, 10000);
   }
-  async function playPcm(base64: string) {
-    const context = new AudioContext({ sampleRate: 24000 });
+  function schedulePcm(base64: string, context: AudioContext, nextStart: { value: number }) {
     const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
     const values = new Int16Array(bytes.buffer);
     const buffer = context.createBuffer(1, values.length, 24000);
@@ -157,8 +156,9 @@ export function CommuteCast() {
     values.forEach((value, index) => { channel[index] = value / 32768; });
     const source = context.createBufferSource();
     source.buffer = buffer; source.playbackRate.value = discussionSpeed; source.connect(context.destination);
-    await new Promise<void>((resolve) => { source.onended = () => resolve(); source.start(); });
-    await context.close();
+    const startAt = Math.max(context.currentTime + 0.04, nextStart.value);
+    source.start(startAt);
+    nextStart.value = startAt + buffer.duration / discussionSpeed;
   }
   async function submitVoice(samples: Int16Array) {
     if (!selected || voiceBusyRef.current) return;
@@ -168,14 +168,52 @@ export function CommuteCast() {
         method: "POST", headers: authHeaders(token, true),
         body: JSON.stringify({ episodeId: selected.id, positionSeconds: time, audio: pcmBase64(samples), voice }),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "语音讨论失败");
-      setTurns((current) => [...current, {
-        question: result.question || "语音输入",
-        answer: result.answer || result.transcript || "语音回答",
-      }]);
-      setVoicePhase("answering");
-      await playPcm(result.audio);
+      if (!response.ok || !response.body) {
+        const result = await response.json();
+        throw new Error(result.error || "语音讨论失败");
+      }
+      setTurns((current) => [...current, { question: "正在识别…", answer: "" }]);
+      const updateLatestTurn = (patch: Partial<Turn>) => {
+        setTurns((current) => current.map((turn, index) => (
+          index === current.length - 1 ? { ...turn, ...patch } : turn
+        )));
+      };
+      const context = new AudioContext({ sampleRate: 24000 });
+      await context.resume();
+      const nextStart = { value: context.currentTime + 0.08 };
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = "";
+      let answer = "";
+      let streamError = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        pending += decoder.decode(value, { stream: !done });
+        const lines = pending.split("\n");
+        pending = done ? "" : lines.pop() || "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const event = JSON.parse(line) as {
+            type: string; audio?: string; delta?: string; question?: string; answer?: string; error?: string;
+          };
+          if (event.type === "question" && event.question) updateLatestTurn({ question: event.question });
+          else if (event.type === "answer_delta" && event.delta) {
+            answer += event.delta; updateLatestTurn({ answer });
+          } else if (event.type === "audio" && event.audio) {
+            setVoicePhase("answering"); schedulePcm(event.audio, context, nextStart);
+          } else if (event.type === "done") {
+            updateLatestTurn({
+              question: event.question || "语音输入",
+              answer: event.answer || answer || "语音回答",
+            });
+          } else if (event.type === "error") streamError = event.error || "语音讨论失败";
+        }
+        if (done) break;
+      }
+      if (streamError) throw new Error(streamError);
+      const remaining = Math.max(0, nextStart.value - context.currentTime);
+      if (remaining) await new Promise((resolve) => setTimeout(resolve, remaining * 1000));
+      await context.close();
       setVoicePhase("active"); scheduleResume();
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "语音讨论失败";
