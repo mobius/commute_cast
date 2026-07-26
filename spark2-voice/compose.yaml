@@ -7,7 +7,8 @@ services:
     environment:
       ASR_MODEL: ${ASR_MODEL:-openai/whisper-large-v3-turbo}
       ASR_LANGUAGE: ${ASR_LANGUAGE:-}
-      TTS_DEFAULT_VOICE: ${TTS_DEFAULT_VOICE:-zf_xiaobei}
+      TTS_MODEL: ${TTS_MODEL:-Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice}
+      TTS_DEFAULT_VOICE: ${TTS_DEFAULT_VOICE:-Vivian}
       HF_HOME: /models/huggingface
       HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
     ports:

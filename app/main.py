@@ -18,7 +18,15 @@ from pydantic import BaseModel, Field, HttpUrl
 
 from .config import settings
 from .db import get_profile, init_db, now_iso, session
-from .services import generate_recommendations, morning_job, refresh_feeds, today_local, transcribe_episode
+from .services import (
+    generate_recommendations,
+    morning_job,
+    pretranscription_status,
+    refresh_feeds,
+    start_pretranscription,
+    today_local,
+    transcribe_episode,
+)
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -52,17 +60,15 @@ STATIC_DIR = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 VOICE_IDS = {
-    "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi",
-    "zm_yunjian", "zm_yunxi", "zm_yunxia", "zm_yunyang",
-    "af_heart", "af_bella", "am_michael", "am_fenrir",
-    "bf_emma", "bm_george",
+    "Vivian", "Serena", "Uncle_Fu", "Dylan", "Eric",
+    "Ryan", "Aiden", "Ono_Anna", "Sohee",
 }
 
 
 class ProfileUpdate(BaseModel):
     preferences: str = Field(min_length=3, max_length=8000)
     feed_urls: list[HttpUrl] = Field(default_factory=list, max_length=50)
-    voice: str = Field(default="zf_xiaobei", pattern="^[a-z]{2}_[a-z]+$")
+    voice: str = Field(default="Vivian", pattern="^[A-Za-z][A-Za-z0-9_]{1,31}$")
 
 
 class FeedbackCreate(BaseModel):
@@ -165,7 +171,18 @@ async def recommend_now(force: bool = Query(default=True)) -> dict[str, object]:
 async def morning_now() -> dict[str, object]:
     refreshed = await refresh_feeds()
     recommended = await generate_recommendations(force=True)
-    return {"refresh": refreshed, "recommend": recommended}
+    transcripts = start_pretranscription()
+    return {"refresh": refreshed, "recommend": recommended, "transcripts": transcripts}
+
+
+@app.post("/api/jobs/transcripts/today", status_code=202)
+async def transcripts_today_start() -> dict[str, object]:
+    return start_pretranscription()
+
+
+@app.get("/api/jobs/transcripts/status")
+async def transcripts_status() -> dict[str, object]:
+    return pretranscription_status()
 
 
 @app.post("/api/feedback", status_code=201)
@@ -188,6 +205,35 @@ async def episode_get(episode_id: int) -> dict[str, Any]:
     if not row:
         raise HTTPException(404, "Episode not found")
     return row
+
+
+@app.get("/api/episodes/{episode_id}/transcript")
+async def episode_transcript(episode_id: int) -> dict[str, Any]:
+    with session() as conn:
+        row = conn.execute(
+            "SELECT transcript, transcript_url FROM episodes WHERE id = ?", (episode_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Episode not found")
+    return {
+        "episode_id": episode_id,
+        "available": bool(row["transcript"]),
+        "transcript": row["transcript"],
+        "source": "rss" if row["transcript_url"] else ("spark2" if row["transcript"] else ""),
+    }
+
+
+@app.get("/api/episodes/{episode_id}/chapters")
+async def episode_chapters(episode_id: int) -> dict[str, Any]:
+    with session() as conn:
+        row = conn.execute("SELECT chapters FROM episodes WHERE id = ?", (episode_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Episode not found")
+    try:
+        chapters = json.loads(row["chapters"] or "[]")
+    except json.JSONDecodeError:
+        chapters = []
+    return {"episode_id": episode_id, "available": bool(chapters), "chapters": chapters}
 
 
 TIMESTAMP_RE = re.compile(r"^\[(\d+):(\d{2})\]")
@@ -235,9 +281,9 @@ async def episode_context(episode_id: int, position: int = Query(default=0, ge=0
 
 
 @app.post("/api/episodes/{episode_id}/transcribe")
-async def episode_transcribe(episode_id: int) -> dict[str, object]:
+async def episode_transcribe(episode_id: int, force: bool = Query(default=False)) -> dict[str, object]:
     try:
-        return await transcribe_episode(episode_id)
+        return await transcribe_episode(episode_id, force=force)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
     except httpx.HTTPStatusError as exc:
@@ -308,8 +354,8 @@ async def local_voice_discuss(
 ) -> dict[str, str]:
     _, context = _episode_context(episode_id, max(0, position_seconds))
     with session() as conn:
-        selected_voice = get_profile(conn).get("voice") or "zf_xiaobei"
-    language = "zh" if selected_voice.startswith("z") else "en"
+        selected_voice = get_profile(conn).get("voice") or "Vivian"
+    language = "English" if selected_voice in {"Ryan", "Aiden"} else "Chinese"
     payload = await audio.read()
     if not payload:
         raise HTTPException(400, "没有收到录音")
@@ -350,7 +396,7 @@ async def local_voice_discuss(
             answer = str(llm.json()["choices"][0]["message"]["content"]).strip()
             speech = await client.post(
                 f"{settings.local_voice_base_url}/audio/speech",
-                data={"input": answer, "model": "kokoro", "voice": selected_voice, "language": language},
+                data={"input": answer, "model": "qwen3-tts", "voice": selected_voice, "language": language},
             )
             speech.raise_for_status()
     except httpx.HTTPError as exc:

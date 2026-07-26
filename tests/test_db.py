@@ -11,7 +11,7 @@ def test_init_db_creates_default_profile(tmp_path):
         profile = get_profile(conn)
     assert profile["preferences"] == DEFAULT_PREFERENCES
     assert profile["feed_urls"] == DEFAULT_PODCAST_FEEDS
-    assert profile["voice"] == "zf_xiaobei"
+    assert profile["voice"] == "Vivian"
 
 
 def test_init_db_migrates_existing_profile_with_voice(tmp_path):
@@ -32,7 +32,7 @@ def test_init_db_migrates_existing_profile_with_voice(tmp_path):
     with session(path) as conn:
         profile = get_profile(conn)
     assert profile["preferences"] == "keep me"
-    assert profile["voice"] == "zf_xiaobei"
+    assert profile["voice"] == "Vivian"
 
 
 def test_episode_upsert_preserves_downloaded_transcript(tmp_path):

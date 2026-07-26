@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import unquote
 
 from .config import settings
 
@@ -18,7 +19,7 @@ CREATE TABLE IF NOT EXISTS profile (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   preferences TEXT NOT NULL,
   feed_urls TEXT NOT NULL DEFAULT '[]',
-  voice TEXT NOT NULL DEFAULT 'zf_xiaobei',
+  voice TEXT NOT NULL DEFAULT 'Vivian',
   updated_at TEXT NOT NULL
 );
 
@@ -36,6 +37,7 @@ CREATE TABLE IF NOT EXISTS episodes (
   duration_seconds INTEGER,
   transcript_url TEXT NOT NULL DEFAULT '',
   transcript TEXT NOT NULL DEFAULT '',
+  chapters TEXT NOT NULL DEFAULT '',
   UNIQUE(feed_url, guid)
 );
 
@@ -106,7 +108,27 @@ def init_db(path: Path | None = None) -> None:
         conn.executescript(SCHEMA)
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(profile)").fetchall()}
         if "voice" not in columns:
-            conn.execute("ALTER TABLE profile ADD COLUMN voice TEXT NOT NULL DEFAULT 'zf_xiaobei'")
+            conn.execute("ALTER TABLE profile ADD COLUMN voice TEXT NOT NULL DEFAULT 'Vivian'")
+        episode_columns = {row["name"] for row in conn.execute("PRAGMA table_info(episodes)").fetchall()}
+        if "chapters" not in episode_columns:
+            conn.execute("ALTER TABLE episodes ADD COLUMN chapters TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            """
+            UPDATE profile SET voice = 'Vivian'
+            WHERE voice LIKE 'zf_%' OR voice LIKE 'zm_%'
+               OR voice LIKE 'af_%' OR voice LIKE 'am_%'
+               OR voice LIKE 'bf_%' OR voice LIKE 'bm_%'
+            """
+        )
+        for episode in conn.execute(
+            "SELECT id, audio_url FROM episodes WHERE audio_url LIKE '%anchor.fm/%/https%3A%2F%2F%'"
+        ).fetchall():
+            marker = "/https%3A%2F%2F"
+            embedded = unquote("https%3A%2F%2F" + episode["audio_url"].split(marker, 1)[1])
+            if embedded.startswith("https://"):
+                conn.execute(
+                    "UPDATE episodes SET audio_url = ? WHERE id = ?", (embedded, episode["id"])
+                )
         row = conn.execute("SELECT id FROM profile WHERE id = 1").fetchone()
         if not row:
             conn.execute(

@@ -75,7 +75,7 @@ class Settings:
             local_voice_base_url=os.getenv(
                 "LOCAL_VOICE_BASE_URL", "http://voice.local:8790/v1"
             ).rstrip("/"),
-            max_audio_download_mb=_int("MAX_AUDIO_DOWNLOAD_MB", 24),
+            max_audio_download_mb=_int("MAX_AUDIO_DOWNLOAD_MB", 256),
             podcast_feeds=_csv("PODCAST_FEEDS") or DEFAULT_PODCAST_FEEDS,
             ntfy_url=os.getenv("NTFY_URL", ""),
             public_base_url=os.getenv("PUBLIC_BASE_URL", "http://localhost:8787").rstrip("/"),

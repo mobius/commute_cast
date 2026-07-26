@@ -78,3 +78,46 @@ async def rank_episodes(
         raise ValueError("LLM recommendations must be a list")
     return [item for item in recommendations if isinstance(item, dict)]
 
+
+async def chapterize_transcript(
+    transcript: str, title: str, duration_seconds: int | None
+) -> list[dict[str, Any]]:
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "你是播客章节编辑。按照真实话题转折划分语义章节，类似 YouTube Chapters，"
+                "不要按固定时长机械切割。每章给出准确起始秒数、简短中文标题和一句中文总结。"
+                "相邻章节通常至少间隔 90 秒；保留开场、核心话题切换和结尾，避免过度分段。"
+                "只返回 JSON："
+                '{"chapters":[{"start_seconds":0,"title":"开场","summary":"本章内容概述"}]}。'
+                "start_seconds 必须来自逐字稿已有时间戳，按时间升序。"
+            ),
+        },
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "episode_title": title,
+                    "duration_seconds": duration_seconds,
+                    "timestamped_transcript": transcript,
+                },
+                ensure_ascii=False,
+            ),
+        },
+    ]
+    headers = {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else {}
+    payload = {
+        "model": settings.llm_model,
+        "messages": messages,
+        "temperature": 0.15,
+        "max_tokens": 4000,
+    }
+    async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(300, connect=5)) as client:
+        response = await client.post(f"{settings.llm_base_url}/chat/completions", headers=headers, json=payload)
+        response.raise_for_status()
+    value = extract_json(response.json()["choices"][0]["message"]["content"])
+    chapters = value.get("chapters", [])
+    if not isinstance(chapters, list):
+        raise ValueError("LLM chapters must be a list")
+    return [chapter for chapter in chapters if isinstance(chapter, dict)]

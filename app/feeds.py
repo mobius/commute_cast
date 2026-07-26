@@ -7,6 +7,7 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import unquote
 
 import feedparser
 import httpx
@@ -20,6 +21,16 @@ def clean_text(value: str | None) -> str:
     if not value:
         return ""
     return re.sub(r"\s+", " ", html.unescape(TAG_RE.sub(" ", value))).strip()
+
+
+def normalize_audio_url(url: str) -> str:
+    """Unwrap legacy Anchor enclosure URLs that embed the actual media URL."""
+    marker = "/https%3A%2F%2F"
+    if "anchor.fm/" in url and marker in url:
+        embedded = unquote("https%3A%2F%2F" + url.split(marker, 1)[1])
+        if embedded.startswith("https://"):
+            return embedded
+    return url
 
 
 def parse_duration(value: Any) -> int | None:
@@ -108,7 +119,7 @@ async def fetch_feed(feed_url: str, client: httpx.AsyncClient) -> list[dict[str,
                 "podcast_title": podcast_title,
                 "title": title,
                 "description": clean_text(entry.get("summary") or entry.get("description")),
-                "audio_url": audio_url,
+                "audio_url": normalize_audio_url(audio_url),
                 "link": entry.get("link", ""),
                 "image_url": image,
                 "published_at": _published_iso(entry),
@@ -199,4 +210,3 @@ async def fetch_transcript(url: str, client: httpx.AsyncClient) -> str:
                     lines.append(f"[{minute:02d}:{second:02d}] {text}")
             return "\n".join(lines)
     return normalize_transcript(response.text)
-

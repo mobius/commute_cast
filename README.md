@@ -27,7 +27,7 @@ flowchart LR
   Voice -->|transcript + speech| App
 ```
 
-本地 DeepSeek 负责批量预分析与讨论回答；独立语音节点负责 Whisper 转写和 Kokoro 语音合成。Podcast 内容和讨论可完全保留在局域网内。若配置 OpenAI API，也可继续把它用于缺失逐字稿时的按需转录。
+本地 DeepSeek 负责批量预分析与讨论回答；独立语音节点负责 Whisper 转写和 Qwen3-TTS 语音合成。Podcast 内容和讨论可完全保留在局域网内。若配置 OpenAI API，也可继续把它用于缺失逐字稿时的按需转录。
 
 ## 启动
 

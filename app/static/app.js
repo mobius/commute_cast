@@ -1,5 +1,69 @@
 const $ = (selector) => document.querySelector(selector);
 
+const themeColor = document.querySelector('meta[name="theme-color"]');
+
+function setTheme(theme) {
+  const selected = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = selected;
+  localStorage.setItem("commute-cast-theme", selected);
+  themeColor?.setAttribute("content", selected === "dark" ? "#101713" : "#f4efe6");
+  document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
+    const next = selected === "dark" ? "浅色" : "深色";
+    button.textContent = next;
+    button.setAttribute("aria-label", `切换为${next}模式`);
+    button.setAttribute("aria-pressed", String(selected === "dark"));
+  });
+}
+
+function setVoiceStatus(message, phase = "idle") {
+  $("#voiceStatusText").textContent = message;
+  const labels = {
+    idle: "讨论未激活",
+    activating: "讨论激活中",
+    active: "讨论已激活",
+    listening: "正在倾听",
+    transforming: "AI 正在生成回答",
+    answering: "AI 正在回答",
+    error: "讨论发生错误",
+  };
+  const icon = $("#discussionStatusIcon");
+  icon.dataset.phase = phase;
+  icon.setAttribute("aria-label", labels[phase] || labels.idle);
+}
+
+function setVoiceButtonLabel(label) {
+  const labelElement = $("#voiceButton .voice-button-label");
+  if (labelElement) labelElement.textContent = label;
+}
+
+function savedSpeed(key) {
+  const value = Number(localStorage.getItem(key) || 1);
+  return [0.75, 1, 1.25, 1.5, 1.75, 2].includes(value) ? value : 1;
+}
+
+function initializePlaybackSpeeds() {
+  const podcastRate = savedSpeed("commute-cast-podcast-speed");
+  const assistantRate = savedSpeed("commute-cast-assistant-speed");
+  setSpeedButton($("#podcastSpeed"), podcastRate, "节目");
+  setSpeedButton($("#assistantSpeed"), assistantRate, "讨论");
+  $("#podcastPlayer").playbackRate = podcastRate;
+  $("#assistantAudio").playbackRate = assistantRate;
+}
+
+function setSpeedButton(button, rate, label) {
+  button.dataset.rate = String(rate);
+  button.textContent = `${label} ${rate}×`;
+}
+
+function cycleSpeed(button, storageKey, audio, label) {
+  const rates = [0.75, 1, 1.25, 1.5, 1.75, 2];
+  const current = Number(button.dataset.rate || 1);
+  const rate = rates[(rates.indexOf(current) + 1) % rates.length];
+  audio.playbackRate = rate;
+  localStorage.setItem(storageKey, String(rate));
+  setSpeedButton(button, rate, label);
+}
+
 const state = {
   currentEpisode: null,
   peer: null,
@@ -10,6 +74,22 @@ const state = {
   localRecorder: null,
   localChunks: [],
   localMic: null,
+  localAudioContext: null,
+  vadFrame: null,
+  vadSpeaking: false,
+  vadLastVoiceAt: 0,
+  vadSpeechStartedAt: 0,
+  voiceSessionActive: false,
+  voiceBusy: false,
+  resumeAfterDiscussion: false,
+  subtitleCues: [],
+  contentMode: "subtitles",
+  discussionTurns: [],
+  activeSubtitle: -1,
+  activeWord: -1,
+  episodes: new Map(),
+  chapters: [],
+  activeChapter: -1,
 };
 
 async function api(path, options = {}) {
@@ -43,7 +123,7 @@ async function loadStatus() {
     $("#clusterStatus").textContent = health.llm.ok ? "spark0 + spark1 在线" : "本地模型暂不可达";
     if (!config.realtime_configured) {
       $("#voiceButton").disabled = true;
-      $("#voiceStatus").textContent = "本地语音节点未配置。";
+      setVoiceStatus("本地语音节点未配置。", "error");
     }
   } catch (error) {
     $("#clusterDot").className = "status-dot bad";
@@ -55,14 +135,13 @@ function cardTemplate(item) {
   const highlights = item.highlights.map((h) => `<span class="highlight">${escapeHtml(h)}</span>`).join("");
   return `
     <article class="episode-card">
-      <div class="rank">${String(item.rank).padStart(2, "0")}</div>
       <div>
         <div class="episode-meta">${escapeHtml(item.podcast_title)} · ${duration(item.duration_seconds)} · ${Math.round(item.score * 100)}% MATCH</div>
         <h3>${escapeHtml(item.title)}</h3>
         <p>${escapeHtml(item.reason)}</p>
         ${highlights ? `<div class="highlights">${highlights}</div>` : ""}
       </div>
-      <button class="play-button" data-episode='${escapeHtml(JSON.stringify(item))}'>播放这一期</button>
+      <button class="play-button" data-episode-id="${item.id}">播放这一期</button>
     </article>`;
 }
 
@@ -75,9 +154,13 @@ async function loadRecommendations() {
       container.innerHTML = `<div class="empty-state">今天还没有推荐。先在“设置”中填写偏好和 RSS，然后点击“刷新并重新分析”。</div>`;
       return;
     }
+    state.episodes = new Map(data.recommendations.map((item) => [String(item.id), item]));
     container.innerHTML = data.recommendations.map(cardTemplate).join("");
     container.querySelectorAll(".play-button").forEach((button) => {
-      button.addEventListener("click", () => selectEpisode(JSON.parse(button.dataset.episode)));
+      button.addEventListener("click", () => {
+        const episode = state.episodes.get(button.dataset.episodeId);
+        if (episode) selectEpisode(episode);
+      });
     });
   } catch (error) {
     container.innerHTML = `<div class="empty-state">读取失败：${escapeHtml(error.message)}</div>`;
@@ -87,31 +170,265 @@ async function loadRecommendations() {
 async function selectEpisode(item) {
   stopVoice();
   state.currentEpisode = item;
+  document.body.classList.add("player-mode");
   $("#playerDock").hidden = false;
   $("#playerPodcast").textContent = item.podcast_title;
   $("#playerTitle").textContent = item.title;
   $("#playerImage").src = item.image_url || "/static/icon.svg";
   $("#podcastPlayer").src = item.audio_url;
+  $("#podcastPlayer").playbackRate = Number($("#podcastSpeed").dataset.rate);
+  resetSubtitles();
+  resetDiscussion();
+  resetChapters();
   $("#podcastPlayer").play().catch(() => {});
+  if (!history.state?.player) history.pushState({ player: true }, "", `#episode-${item.id}`);
   await sendFeedback("play");
-  if (!item.has_transcript && state.realtimeConfigured) prepareTranscript(item.id);
+  if (item.has_transcript) {
+    loadTranscript(item.id);
+  } else if (state.realtimeConfigured) {
+    prepareTranscript(item.id);
+  } else {
+    showSubtitleMessage("这期节目没有可用字幕");
+  }
+}
+
+function exitPlayer({ fromHistory = false } = {}) {
+  if (!state.currentEpisode) return;
+  stopVoice();
+  $("#podcastPlayer").pause();
+  document.body.classList.remove("player-mode");
+  $("#playerDock").hidden = true;
+  state.currentEpisode = null;
+  if (!fromHistory && history.state?.player) history.back();
+}
+
+function resetSubtitles() {
+  state.subtitleCues = [];
+  state.activeSubtitle = -1;
+  state.activeWord = -1;
+  showSubtitleMessage("正在准备字幕…");
+}
+
+function resetDiscussion() {
+  state.discussionTurns = [];
+  $("#discussionTranscript").innerHTML = '<span class="subtitle-placeholder">开始讨论后，这里会显示你和 AI 的对话。</span>';
+  setContentMode("subtitles");
+}
+
+function setContentMode(mode) {
+  state.contentMode = mode === "discussion" ? "discussion" : "subtitles";
+  const showingDiscussion = state.contentMode === "discussion";
+  $("#podcastTranscript").hidden = showingDiscussion;
+  $("#discussionTranscript").hidden = !showingDiscussion;
+  $("#subtitleButton").textContent = showingDiscussion ? "讨论" : "字幕";
+  $("#subtitleButton").setAttribute("aria-pressed", String(!showingDiscussion));
+  $("#subtitleButton").setAttribute(
+    "aria-label",
+    showingDiscussion ? "当前显示讨论，点击切换到字幕" : "当前显示字幕，点击切换到讨论",
+  );
+}
+
+function renderDiscussion() {
+  const view = $("#discussionTranscript");
+  if (!state.discussionTurns.length) {
+    view.innerHTML = '<span class="subtitle-placeholder">还没有讨论内容。</span>';
+    return;
+  }
+  view.innerHTML = state.discussionTurns.map((turn, index) => `
+    <section class="discussion-turn${index === state.discussionTurns.length - 1 ? " active" : ""}">
+      <div class="discussion-line user"><small>你</small><p>${escapeHtml(turn.question)}</p></div>
+      <div class="discussion-line assistant"><small>AI</small><p>${escapeHtml(turn.answer)}</p></div>
+    </section>
+  `).join("");
+  view.lastElementChild?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+function resetChapters() {
+  state.chapters = [];
+  state.activeChapter = -1;
+  $("#previousCue").disabled = true;
+  $("#nextCue").disabled = true;
+  $("#chapterInfo").innerHTML = "<small>CHAPTER</small><strong>正在准备语义章节…</strong><span>DeepSeek 将按实际话题转折生成章节总结。</span>";
+}
+
+function showSubtitleMessage(message) {
+  $("#podcastTranscript").innerHTML = `<span class="subtitle-placeholder">${escapeHtml(message)}</span>`;
+}
+
+function parseTranscript(text) {
+  const fragments = [];
+  const pattern = /^\[(\d+):(\d{2})(?:\.(\d+))?\]\s*(?:\{(host\d+)\}\s*)?(.+)$/;
+  let activeSpeaker = "";
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.trim().match(pattern);
+    if (!match) continue;
+    if (match[4]) activeSpeaker = match[4];
+    fragments.push({
+      start: Number(match[1]) * 60 + Number(match[2]) + Number(`0.${match[3] || 0}`),
+      speaker: activeSpeaker,
+      text: match[5],
+    });
+  }
+  const cues = [];
+  const endsSentence = (value) => /[。！？.!?][”’"')\]】]*$/.test(value.trim());
+  for (const fragment of fragments) {
+    const current = cues.at(-1);
+    if (current && current.speaker === fragment.speaker && !endsSentence(current.text)) {
+      const separator = /^[，。！？,.!?;；:：]/.test(fragment.text) ? "" : " ";
+      current.text += `${separator}${fragment.text}`;
+    } else {
+      cues.push({ ...fragment });
+    }
+  }
+  return cues.map((cue, index) => ({
+    ...cue,
+    end: cues[index + 1]?.start ?? Number.POSITIVE_INFINITY,
+  }));
+}
+
+function renderTranscript(text) {
+  state.subtitleCues = parseTranscript(text);
+  state.activeSubtitle = -1;
+  state.activeWord = -1;
+  const view = $("#podcastTranscript");
+  if (!state.subtitleCues.length) {
+    view.innerHTML = `<span class="subtitle-cue">${escapeHtml(text || "字幕为空")}</span>`;
+    return;
+  }
+  view.innerHTML = state.subtitleCues.map((cue, index) => {
+    const minute = String(Math.floor(cue.start / 60)).padStart(2, "0");
+    const second = String(Math.floor(cue.start % 60)).padStart(2, "0");
+    const tokens = cue.text.match(/[\p{Script=Han}]|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|\s+|[^\s]/gu) || [cue.text];
+    const wordCount = tokens.filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+    let wordIndex = 0;
+    const words = tokens.map((token) => {
+      if (!/[\p{L}\p{N}]/u.test(token)) return escapeHtml(token);
+      const current = wordIndex++;
+      return `<span class="subtitle-word" data-word="${current}" data-word-count="${wordCount}">${escapeHtml(token)}</span>`;
+    }).join("");
+    const speaker = cue.speaker ? `<span class="subtitle-speaker">${escapeHtml(cue.speaker)}</span>` : "";
+    return `<span class="subtitle-cue" data-cue="${index}"><span class="subtitle-time">${minute}:${second}${speaker}</span><span class="subtitle-text">${words}</span></span>`;
+  }).join("");
+  syncSubtitle();
+}
+
+function syncSubtitle() {
+  if (!state.subtitleCues.length) return;
+  const current = $("#podcastPlayer").currentTime || 0;
+  const index = state.subtitleCues.findIndex((cue) => current >= cue.start && current < cue.end);
+  if (index < 0) {
+    syncChapter();
+    return;
+  }
+  if (index !== state.activeSubtitle) {
+    const transcript = $("#podcastTranscript");
+    transcript.querySelectorAll(".subtitle-cue").forEach((line, lineIndex) => {
+      const offset = lineIndex - index;
+      const distance = Math.abs(offset);
+      line.classList.toggle("visible", offset >= -2 && offset <= 3);
+      line.classList.toggle("active", distance === 0);
+      line.classList.toggle("near-1", distance === 1);
+      line.classList.toggle("near-2", distance === 2);
+      line.classList.toggle("near-3", offset === 3);
+    });
+    transcript.querySelectorAll(".subtitle-word.current, .subtitle-word.spoken").forEach((word) => {
+      word.classList.remove("current", "spoken");
+    });
+    state.activeWord = -1;
+  }
+  const active = $("#podcastTranscript").querySelector(`[data-cue="${index}"]`);
+  if (index !== state.activeSubtitle) active?.scrollIntoView({ block: "center", behavior: "smooth" });
+  state.activeSubtitle = index;
+  syncChapter();
+  const words = active?.querySelectorAll(".subtitle-word") || [];
+  if (!words.length) return;
+  const cue = state.subtitleCues[index];
+  const fallbackEnd = cue.start + Math.max(2, words.length * 0.32);
+  const end = Number.isFinite(cue.end) ? cue.end : ($("#podcastPlayer").duration || fallbackEnd);
+  const progress = Math.max(0, Math.min(0.999, (current - cue.start) / Math.max(0.2, end - cue.start)));
+  const wordIndex = Math.min(words.length - 1, Math.floor(progress * words.length));
+  if (wordIndex === state.activeWord) return;
+  words.forEach((word, position) => {
+    word.classList.toggle("spoken", position < wordIndex);
+    word.classList.toggle("current", position === wordIndex);
+  });
+  state.activeWord = wordIndex;
+}
+
+function syncChapter() {
+  if (!state.chapters.length) return;
+  const current = $("#podcastPlayer").currentTime || 0;
+  let index = 0;
+  state.chapters.forEach((chapter, chapterIndex) => {
+    if (current >= chapter.start_seconds) index = chapterIndex;
+  });
+  if (index !== state.activeChapter) {
+    state.activeChapter = index;
+    const chapter = state.chapters[index];
+    $("#chapterInfo").innerHTML = `<small>CHAPTER ${index + 1} / ${state.chapters.length}</small><strong>${escapeHtml(chapter.title)}</strong><span>${escapeHtml(chapter.summary)}</span>`;
+  }
+  $("#previousCue").disabled = index <= 0;
+  $("#nextCue").disabled = index >= state.chapters.length - 1;
+}
+
+function jumpChapter(direction) {
+  if (!state.chapters.length) return;
+  const player = $("#podcastPlayer");
+  let index = Math.max(0, state.activeChapter);
+  if (direction < 0 && player.currentTime > state.chapters[index].start_seconds + 5) {
+    player.currentTime = state.chapters[index].start_seconds;
+  } else {
+    index = Math.max(0, Math.min(state.chapters.length - 1, index + direction));
+    player.currentTime = state.chapters[index].start_seconds;
+  }
+  syncChapter();
+}
+
+async function loadChapters(episodeId) {
+  try {
+    const result = await api(`/api/episodes/${episodeId}/chapters`);
+    if (state.currentEpisode?.id !== episodeId) return;
+    if (!result.available) {
+      $("#chapterInfo").innerHTML = "<small>CHAPTER</small><strong>章节正在生成</strong><span>生成完成后重新进入本期即可查看。</span>";
+      return;
+    }
+    state.chapters = result.chapters;
+    state.activeChapter = -1;
+    syncChapter();
+  } catch (_) {}
+}
+
+async function loadTranscript(episodeId) {
+  try {
+    const result = await api(`/api/episodes/${episodeId}/transcript`);
+    if (state.currentEpisode?.id !== episodeId) return;
+    if (result.available) renderTranscript(result.transcript);
+    else showSubtitleMessage("这期节目没有可用字幕");
+    await loadChapters(episodeId);
+  } catch (error) {
+    if (state.currentEpisode?.id === episodeId) showSubtitleMessage(`字幕读取失败：${error.message}`);
+  }
 }
 
 async function prepareTranscript(episodeId) {
   const voice = $("#voiceButton");
   voice.disabled = true;
-  $("#voiceStatus").textContent = "这期没有随 RSS 提供逐字稿，正在后台准备讨论上下文…";
+  setVoiceStatus("这期没有随 RSS 提供逐字稿，Spark2 正在生成字幕…");
+  showSubtitleMessage("Spark2 正在生成字幕，长节目需要等待几分钟…");
   try {
     const result = await api(`/api/episodes/${episodeId}/transcribe`, { method: "POST" });
     if (state.currentEpisode?.id !== episodeId) return;
     if (result.transcribed) {
       state.currentEpisode.has_transcript = 1;
-      $("#voiceStatus").textContent = "逐字稿已准备好，可以基于完整内容讨论。";
+      setVoiceStatus("字幕已准备好，可以基于完整内容讨论。");
+      await loadTranscript(episodeId);
     } else {
-      $("#voiceStatus").textContent = `未生成逐字稿：${result.reason}。仍可根据节目简介讨论。`;
+      setVoiceStatus(`未生成逐字稿：${result.reason}。仍可根据节目简介讨论。`, "error");
+      showSubtitleMessage(`未生成字幕：${result.reason}`);
     }
   } catch (error) {
-    if (state.currentEpisode?.id === episodeId) $("#voiceStatus").textContent = `逐字稿准备失败：${error.message}`;
+    if (state.currentEpisode?.id === episodeId) setVoiceStatus(`逐字稿准备失败：${error.message}`, "error");
+    if (state.currentEpisode?.id === episodeId) showSubtitleMessage(`字幕生成失败：${error.message}`);
   } finally {
     if (state.currentEpisode?.id === episodeId) voice.disabled = false;
   }
@@ -135,36 +452,92 @@ async function sendFeedback(action) {
 async function startVoice() {
   if (!state.currentEpisode) return;
   if (!window.isSecureContext) {
-    $("#voiceStatus").textContent = "麦克风需要 HTTPS（localhost 除外）。请用文档中的 Caddy 地址打开。";
+    setVoiceStatus("麦克风需要 HTTPS（localhost 除外）。请用文档中的 Caddy 地址打开。", "error");
     return;
   }
   const button = $("#voiceButton");
   button.disabled = true;
-  $("#voiceStatus").textContent = "正在打开麦克风…";
+  setVoiceStatus("正在打开麦克风…", "activating");
   try {
     const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    const recorder = new MediaRecorder(mic);
-    state.localChunks = [];
-    recorder.ondataavailable = (event) => { if (event.data.size) state.localChunks.push(event.data); };
-    recorder.onstop = submitLocalVoiceTurn;
-    recorder.start(250);
-    state.localRecorder = recorder;
     state.localMic = mic;
-    button.textContent = "说完了";
+    state.voiceSessionActive = true;
+    startVoiceActivityDetection(mic);
+    setVoiceButtonLabel("结束");
     button.classList.add("active");
-    $("#voiceStatus").textContent = "正在聆听。说完后点击“说完了”。";
+    setVoiceStatus("正在等待你说话。检测到语音会自动暂停节目。", "active");
   } catch (error) {
     stopVoice();
-    $("#voiceStatus").textContent = `无法开始本地语音讨论：${error.message}`;
+    setVoiceStatus(`无法开始本地语音讨论：${error.message}`, "error");
   } finally {
     button.disabled = false;
   }
 }
 
+function startVoiceActivityDetection(mic) {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  const context = new AudioContextClass();
+  const source = context.createMediaStreamSource(mic);
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 1024;
+  analyser.smoothingTimeConstant = .45;
+  source.connect(analyser);
+  state.localAudioContext = context;
+  const samples = new Uint8Array(analyser.fftSize);
+
+  const monitor = () => {
+    if (!state.voiceSessionActive) return;
+    analyser.getByteTimeDomainData(samples);
+    let energy = 0;
+    for (const sample of samples) {
+      const normalized = (sample - 128) / 128;
+      energy += normalized * normalized;
+    }
+    const volume = Math.sqrt(energy / samples.length);
+    const now = performance.now();
+    if (!state.voiceBusy && volume > .035) {
+      if (!state.vadSpeaking) {
+        state.vadSpeaking = true;
+        state.vadSpeechStartedAt = now;
+        state.resumeAfterDiscussion = !$("#podcastPlayer").paused;
+        $("#podcastPlayer").pause();
+        beginVoiceCapture();
+        setVoiceStatus("正在聆听…", "listening");
+      }
+      state.vadLastVoiceAt = now;
+    } else if (
+      state.vadSpeaking
+      && now - state.vadLastVoiceAt > 900
+      && now - state.vadSpeechStartedAt > 300
+    ) {
+      state.vadSpeaking = false;
+      if (state.localRecorder?.state === "recording") {
+        state.voiceBusy = true;
+        state.localRecorder.stop();
+      }
+    }
+    state.vadFrame = requestAnimationFrame(monitor);
+  };
+  monitor();
+}
+
+function beginVoiceCapture() {
+  if (!state.localMic || state.localRecorder?.state === "recording") return;
+  const recorder = new MediaRecorder(state.localMic);
+  state.localChunks = [];
+  recorder.ondataavailable = (event) => { if (event.data.size) state.localChunks.push(event.data); };
+  recorder.onstop = () => {
+    state.localRecorder = null;
+    if (state.voiceSessionActive && state.localChunks.length) submitLocalVoiceTurn();
+  };
+  recorder.start(200);
+  state.localRecorder = recorder;
+}
+
 async function submitLocalVoiceTurn() {
   const button = $("#voiceButton");
-  button.disabled = true;
-  $("#voiceStatus").textContent = "Spark2 正在识别，Spark0/1 正在思考…";
+  state.voiceBusy = true;
+  setVoiceStatus("Spark2 正在识别，Spark0/1 正在思考…", "transforming");
   try {
     const blob = new Blob(state.localChunks, { type: state.localChunks[0]?.type || "audio/webm" });
     const form = new FormData();
@@ -172,29 +545,59 @@ async function submitLocalVoiceTurn() {
     form.append("episode_id", String(state.currentEpisode.id));
     form.append("position_seconds", String(Math.floor($("#podcastPlayer").currentTime || 0)));
     const result = await api("/api/local-voice/discuss", { method: "POST", body: form });
-    const view = $("#liveTranscript");
-    view.hidden = false;
-    view.textContent = `你：${result.transcript}\n\nAI：${result.answer}`;
-    $("#assistantAudio").src = `data:${result.audio_type};base64,${result.audio_base64}`;
-    await $("#assistantAudio").play();
-    $("#voiceStatus").textContent = "回答完成。点击可继续提问。";
+    state.discussionTurns.push({ question: result.transcript, answer: result.answer });
+    renderDiscussion();
+    setContentMode("discussion");
+    const assistant = $("#assistantAudio");
+    assistant.src = `data:${result.audio_type};base64,${result.audio_base64}`;
+    assistant.playbackRate = Number($("#assistantSpeed").dataset.rate);
+    setVoiceStatus("AI 正在回答…", "answering");
+    await new Promise((resolve) => {
+      assistant.onended = resolve;
+      assistant.onerror = resolve;
+      assistant.play().catch(resolve);
+    });
   } catch (error) {
-    $("#voiceStatus").textContent = `本地语音讨论失败：${error.message}`;
+    setVoiceStatus(`本地语音讨论失败：${error.message}`, "error");
   } finally {
-    button.disabled = false;
-    button.textContent = "继续提问";
-    button.classList.remove("active");
+    state.voiceBusy = false;
     state.localRecorder = null;
     state.localChunks = [];
+    if (state.voiceSessionActive) {
+      const shouldResume = state.resumeAfterDiscussion;
+      if (shouldResume) {
+        setContentMode("subtitles");
+        $("#podcastPlayer").play().catch(() => {});
+      }
+      setVoiceStatus(
+        shouldResume ? "讨论完成，节目已继续。正在等待你再次说话。" : "讨论完成。正在等待你再次说话。",
+        "active",
+      );
+      setVoiceButtonLabel("结束");
+      button.classList.add("active");
+    }
+    state.resumeAfterDiscussion = false;
   }
 }
 
 function stopVoice() {
+  state.voiceSessionActive = false;
+  state.voiceBusy = false;
+  state.vadSpeaking = false;
+  setContentMode("subtitles");
+  if (state.vadFrame) cancelAnimationFrame(state.vadFrame);
+  state.vadFrame = null;
   if (state.localRecorder && state.localRecorder.state !== "inactive") {
+    state.localRecorder.onstop = null;
     state.localRecorder.stop();
   }
   if (state.localMic) state.localMic.getTracks().forEach((track) => track.stop());
   state.localMic = null;
+  state.localAudioContext?.close().catch(() => {});
+  state.localAudioContext = null;
+  $("#assistantAudio").pause();
+  if (state.resumeAfterDiscussion) $("#podcastPlayer").play().catch(() => {});
+  state.resumeAfterDiscussion = false;
   if (state.contextTimer) window.clearInterval(state.contextTimer);
   if (state.channel) state.channel.close();
   if (state.peer) state.peer.close();
@@ -204,16 +607,16 @@ function stopVoice() {
   state.peer = null;
   state.mic = null;
   const button = $("#voiceButton");
-  button.textContent = "开始语音讨论";
+  setVoiceButtonLabel("讨论");
   button.classList.remove("active");
-  if (!state.localRecorder) $("#voiceStatus").textContent = "播放过程中可随时与本地 AI 讨论。建议佩戴耳机。";
+  if (!state.localRecorder) setVoiceStatus("播放过程中可随时与本地 AI 讨论。");
 }
 
 async function openSettings() {
   const profile = await api("/api/profile");
   $("#preferences").value = profile.preferences;
   $("#feedUrls").value = profile.feed_urls.join("\n");
-  $("#voice").value = profile.voice || "zf_xiaobei";
+  $("#voice").value = profile.voice || "Vivian";
   $("#settingsDialog").showModal();
 }
 
@@ -261,11 +664,36 @@ $("#refreshButton").addEventListener("click", async () => {
 });
 
 $("#settingsButton").addEventListener("click", () => openSettings().catch((e) => alert(e.message)));
+document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
+  button.addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+});
 $("#closeSettings").addEventListener("click", () => $("#settingsDialog").close());
-$("#voiceButton").addEventListener("click", () => state.localRecorder ? stopVoice() : startVoice());
-document.querySelectorAll(".reaction").forEach((button) => button.addEventListener("click", () => sendFeedback(button.dataset.action)));
+$("#voiceButton").addEventListener("click", () => state.voiceSessionActive ? stopVoice() : startVoice());
+$("#backToList").addEventListener("click", () => exitPlayer());
+$("#subtitleButton").addEventListener("click", () => {
+  setContentMode(state.contentMode === "subtitles" ? "discussion" : "subtitles");
+});
+$("#previousCue").addEventListener("click", () => jumpChapter(-1));
+$("#nextCue").addEventListener("click", () => jumpChapter(1));
+$("#podcastSpeed").addEventListener("click", () => {
+  cycleSpeed($("#podcastSpeed"), "commute-cast-podcast-speed", $("#podcastPlayer"), "节目");
+});
+$("#assistantSpeed").addEventListener("click", () => {
+  cycleSpeed($("#assistantSpeed"), "commute-cast-assistant-speed", $("#assistantAudio"), "讨论");
+});
+document.querySelectorAll(".reaction[data-action]").forEach((button) => button.addEventListener("click", () => sendFeedback(button.dataset.action)));
 $("#podcastPlayer").addEventListener("ended", () => sendFeedback("complete"));
+$("#podcastPlayer").addEventListener("timeupdate", syncSubtitle);
+$("#podcastTranscript").addEventListener("click", (event) => {
+  const cue = event.target.closest(".subtitle-cue[data-cue]");
+  if (cue) $("#podcastPlayer").currentTime = state.subtitleCues[Number(cue.dataset.cue)].start;
+});
 window.addEventListener("beforeunload", stopVoice);
+window.addEventListener("popstate", () => {
+  if (state.currentEpisode && !history.state?.player) exitPlayer({ fromHistory: true });
+});
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/static/sw.js").catch(() => {});
+setTheme(document.documentElement.dataset.theme);
+initializePlaybackSpeeds();
 await Promise.all([loadStatus(), loadRecommendations()]);

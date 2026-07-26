@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN sed -i 's|http://ports.ubuntu.com/ubuntu-ports|https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports|g' \
       /etc/apt/sources.list.d/ubuntu.sources \
     && apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg espeak-ng libsndfile1 \
+    && apt-get install -y --no-install-recommends ffmpeg libsndfile1 sox \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv

@@ -1,4 +1,4 @@
-from app.feeds import clean_text, normalize_transcript, parse_duration
+from app.feeds import clean_text, normalize_audio_url, normalize_transcript, parse_duration
 
 
 def test_parse_duration_common_formats():
@@ -23,3 +23,10 @@ Second thought
 """
     assert normalize_transcript(source) == "[00:01] Hello world\n[01:02] Second thought"
 
+
+def test_normalize_audio_url_unwraps_legacy_anchor_media():
+    wrapped = (
+        "https://anchor.fm/s/example/podcast/play/1/"
+        "https%3A%2F%2Fcdn.example.com%2Fepisode.mp3"
+    )
+    assert normalize_audio_url(wrapped) == "https://cdn.example.com/episode.mp3"

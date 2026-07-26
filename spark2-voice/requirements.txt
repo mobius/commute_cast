@@ -4,5 +4,4 @@ python-multipart>=0.0.9,<1
 transformers>=4.53,<5
 accelerate>=1.8,<2
 soundfile>=0.13,<1
-kokoro>=0.9,<1
-misaki[zh]>=0.9,<1
+qwen-tts==0.1.1

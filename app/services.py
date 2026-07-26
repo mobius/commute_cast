@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import mimetypes
+import re
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -11,14 +13,77 @@ import httpx
 from .config import settings
 from .db import get_profile, now_iso, session
 from .feeds import fetch_feed, fetch_transcript, upsert_episodes
-from .llm import rank_episodes
+from .llm import chapterize_transcript, rank_episodes
 
 
 logger = logging.getLogger(__name__)
+_pretranscription_task: asyncio.Task[None] | None = None
+_pretranscription_status: dict[str, object] = {
+    "running": False,
+    "date": "",
+    "total": 0,
+    "completed": 0,
+    "failed": 0,
+    "current_episode_id": None,
+}
 
 
 def today_local() -> str:
     return datetime.now(ZoneInfo(settings.timezone)).date().isoformat()
+
+
+def segment_transcript(raw_segments: list[dict[str, object]]) -> str:
+    """Merge ASR fragments without ending a subtitle in the middle of a sentence."""
+    sections: list[dict[str, object]] = []
+    current: dict[str, object] | None = None
+    for item in raw_segments:
+        text = str(item.get("text", "")).strip()
+        if not text:
+            continue
+        try:
+            start = float(item["start"])
+            end = float(item.get("end") if item.get("end") is not None else start + 3)
+        except (KeyError, TypeError, ValueError):
+            continue
+        speaker = str(item.get("speaker") or "").strip()
+        if current is None:
+            current = {"start": start, "end": end, "text": text, "speaker": speaker}
+            continue
+        duration = end - float(current["start"])
+        pause = start - float(current["end"])
+        combined_length = len(str(current["text"])) + len(text)
+        current_ends_sentence = bool(re.search(r'[。！？.!?][”’"\')\]】]*$', str(current["text"])))
+        size_boundary = duration > 15 or combined_length > 120
+        if (
+            speaker != str(current.get("speaker") or "")
+            or pause > 2
+            or (size_boundary and current_ends_sentence)
+        ):
+            sections.append(current)
+            current = {"start": start, "end": end, "text": text, "speaker": speaker}
+        else:
+            separator = "" if text[:1] in "，。！？,.!?;；:：" else " "
+            current["text"] = f"{current['text']}{separator}{text}"
+            current["end"] = end
+            text_ends_sentence = bool(re.search(r'[。！？.!?][”’"\')\]】]*$', str(current["text"])))
+            if end - float(current["start"]) >= 8 and text_ends_sentence:
+                sections.append(current)
+                current = None
+    if current is not None:
+        sections.append(current)
+
+    lines = []
+    previous_speaker = ""
+    for section in sections:
+        speaker = str(section.get("speaker") or "")
+        marker = f"{{{speaker}}} " if speaker and speaker != previous_speaker else ""
+        lines.append(
+            f"[{int(section['start']) // 60:02d}:{int(section['start']) % 60:02d}] "
+            f"{marker}{section['text']}"
+        )
+        if speaker:
+            previous_speaker = speaker
+    return "\n".join(lines)
 
 
 async def refresh_feeds() -> dict[str, object]:
@@ -157,6 +222,7 @@ async def generate_recommendations(force: bool = False) -> dict[str, object]:
 async def morning_job() -> None:
     await refresh_feeds()
     await generate_recommendations(force=True)
+    start_pretranscription()
 
 
 async def notify_daily(count: int) -> None:
@@ -174,16 +240,20 @@ async def notify_daily(count: int) -> None:
         logger.exception("Failed to send ntfy notification")
 
 
-async def transcribe_episode(episode_id: int) -> dict[str, object]:
+async def transcribe_episode(episode_id: int, force: bool = False) -> dict[str, object]:
     """Transcribe a selected episode on demand so voice discussion has full context."""
-    if not settings.openai_api_key:
-        return {"episode_id": episode_id, "transcribed": False, "reason": "OPENAI_API_KEY 未配置"}
     with session() as conn:
         episode = conn.execute("SELECT * FROM episodes WHERE id = ?", (episode_id,)).fetchone()
     if not episode:
         raise ValueError("Episode not found")
-    if episode["transcript"]:
-        return {"episode_id": episode_id, "transcribed": True, "cached": True}
+    if episode["transcript"] and not force:
+        chapters = await generate_chapters(episode)
+        return {
+            "episode_id": episode_id,
+            "transcribed": True,
+            "cached": True,
+            "chapters": len(chapters),
+        }
 
     limit = settings.max_audio_download_mb * 1024 * 1024
     audio = bytearray()
@@ -209,16 +279,146 @@ async def transcribe_episode(episode_id: int) -> dict[str, object]:
                     }
     extension = mimetypes.guess_extension(content_type) or ".mp3"
     files = {"file": (f"episode{extension}", bytes(audio), content_type)}
-    data = {"model": settings.openai_transcription_model, "response_format": "json"}
-    headers = {"Authorization": f"Bearer {settings.openai_api_key}"}
-    async with httpx.AsyncClient(timeout=httpx.Timeout(600, connect=15)) as client:
-        response = await client.post(
-            "https://api.openai.com/v1/audio/transcriptions", headers=headers, data=data, files=files
+    if settings.local_voice_base_url:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(3600, connect=15), trust_env=False
+        ) as client:
+            response = await client.post(
+                f"{settings.local_voice_base_url}/audio/transcriptions",
+                data={"model": "whisper-large-v3-turbo"},
+                files=files,
+            )
+            response.raise_for_status()
+        body = response.json()
+        segments = body.get("segments")
+        transcript = (
+            segment_transcript(segments)
+            if isinstance(segments, list) and segments
+            else str(body.get("timestamped_text") or body.get("text", "")).strip()
         )
-        response.raise_for_status()
-    transcript = str(response.json().get("text", "")).strip()
+        provider = "spark2"
+    elif settings.openai_api_key:
+        data = {"model": settings.openai_transcription_model, "response_format": "json"}
+        headers = {"Authorization": f"Bearer {settings.openai_api_key}"}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(600, connect=15)) as client:
+            response = await client.post(
+                "https://api.openai.com/v1/audio/transcriptions", headers=headers, data=data, files=files
+            )
+            response.raise_for_status()
+        transcript = str(response.json().get("text", "")).strip()
+        provider = "openai"
+    else:
+        return {"episode_id": episode_id, "transcribed": False, "reason": "未配置转录服务"}
     if not transcript:
         return {"episode_id": episode_id, "transcribed": False, "reason": "转录服务未返回文本"}
     with session() as conn:
         conn.execute("UPDATE episodes SET transcript = ? WHERE id = ?", (transcript, episode_id))
-    return {"episode_id": episode_id, "transcribed": True, "cached": False, "characters": len(transcript)}
+    episode["transcript"] = transcript
+    chapters = await generate_chapters(episode)
+    return {
+        "episode_id": episode_id,
+        "transcribed": True,
+        "cached": False,
+        "provider": provider,
+        "characters": len(transcript),
+        "chapters": len(chapters),
+    }
+
+
+async def generate_chapters(episode: dict[str, object]) -> list[dict[str, object]]:
+    if episode.get("chapters"):
+        try:
+            cached = json.loads(str(episode["chapters"]))
+            if isinstance(cached, list):
+                return cached
+        except json.JSONDecodeError:
+            pass
+    transcript = str(episode.get("transcript") or "")
+    if not transcript:
+        return []
+    try:
+        raw = await chapterize_transcript(
+            transcript,
+            str(episode.get("title") or ""),
+            int(episode["duration_seconds"]) if episode.get("duration_seconds") else None,
+        )
+    except Exception:
+        logger.exception("Chapter generation failed for episode %s", episode.get("id"))
+        return []
+
+    duration = int(episode["duration_seconds"]) if episode.get("duration_seconds") else None
+    chapters: list[dict[str, object]] = []
+    for item in raw:
+        try:
+            start = max(0, int(item.get("start_seconds", 0)))
+        except (TypeError, ValueError):
+            continue
+        if duration and start >= duration:
+            continue
+        title = str(item.get("title") or "未命名章节").strip()[:80]
+        summary = str(item.get("summary") or "").strip()[:240]
+        if chapters and start <= int(chapters[-1]["start_seconds"]):
+            continue
+        chapters.append({"start_seconds": start, "title": title, "summary": summary})
+    if chapters and int(chapters[0]["start_seconds"]) > 30:
+        chapters.insert(0, {"start_seconds": 0, "title": "开场", "summary": "节目开场与话题引入。"})
+    with session() as conn:
+        conn.execute(
+            "UPDATE episodes SET chapters = ? WHERE id = ?",
+            (json.dumps(chapters, ensure_ascii=False), episode["id"]),
+        )
+    return chapters
+
+
+async def pretranscribe_recommendations(date: str | None = None) -> None:
+    """Warm the transcript cache for a day's recommendations, in ranking order."""
+    recommendation_date = date or today_local()
+    with session() as conn:
+        rows = conn.execute(
+            """
+            SELECT e.id
+            FROM recommendations r JOIN episodes e ON e.id = r.episode_id
+            WHERE r.recommendation_date = ? AND (e.transcript = '' OR e.chapters = '')
+            ORDER BY r.rank
+            """,
+            (recommendation_date,),
+        ).fetchall()
+
+    _pretranscription_status.update(
+        running=True,
+        date=recommendation_date,
+        total=len(rows),
+        completed=0,
+        failed=0,
+        current_episode_id=None,
+    )
+    try:
+        for row in rows:
+            episode_id = int(row["id"])
+            _pretranscription_status["current_episode_id"] = episode_id
+            try:
+                result = await transcribe_episode(episode_id)
+                if result.get("transcribed"):
+                    _pretranscription_status["completed"] = int(_pretranscription_status["completed"]) + 1
+                else:
+                    _pretranscription_status["failed"] = int(_pretranscription_status["failed"]) + 1
+                    logger.warning("Pre-transcription skipped episode %s: %s", episode_id, result.get("reason"))
+            except Exception:
+                _pretranscription_status["failed"] = int(_pretranscription_status["failed"]) + 1
+                logger.exception("Pre-transcription failed for episode %s", episode_id)
+    finally:
+        _pretranscription_status["running"] = False
+        _pretranscription_status["current_episode_id"] = None
+
+
+def start_pretranscription(date: str | None = None) -> dict[str, object]:
+    """Start one non-blocking transcript warm-up task per app process."""
+    global _pretranscription_task
+    if _pretranscription_task and not _pretranscription_task.done():
+        return {**_pretranscription_status, "started": False}
+    _pretranscription_task = asyncio.create_task(pretranscribe_recommendations(date))
+    return {**_pretranscription_status, "started": True}
+
+
+def pretranscription_status() -> dict[str, object]:
+    return dict(_pretranscription_status)

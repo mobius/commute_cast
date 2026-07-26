@@ -6,6 +6,8 @@ services:
     env_file:
       - path: .env
         required: false
+    environment:
+      DATABASE_PATH: /data/commute-cast.db
     volumes:
       - ./data:/data
     ports:

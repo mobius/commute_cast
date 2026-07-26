@@ -7,7 +7,11 @@
     <title>CommuteCast</title>
     <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/static/manifest.webmanifest" />
-    <link rel="stylesheet" href="/static/styles.css" />
+    <script>
+      document.documentElement.dataset.theme = localStorage.getItem("commute-cast-theme")
+        || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    </script>
+    <link rel="stylesheet" href="/static/styles.css?v=29" />
   </head>
   <body>
     <header class="topbar">
@@ -17,6 +21,7 @@
       </a>
       <div class="top-actions">
         <span id="schedule" class="schedule">每天 08:00</span>
+        <button class="icon-button theme-toggle" type="button" data-theme-toggle aria-label="切换为深色模式">深色</button>
         <button id="settingsButton" class="icon-button" aria-label="偏好与订阅设置">设置</button>
       </div>
     </header>
@@ -53,6 +58,8 @@
     </main>
 
     <section id="playerDock" class="player-dock" hidden aria-label="播放器">
+      <button id="backToList" class="player-back" aria-label="返回今日推荐">← 今日推荐</button>
+      <button class="player-theme-toggle theme-toggle" type="button" data-theme-toggle aria-label="切换为深色模式">深色</button>
       <div class="now-playing">
         <img id="playerImage" alt="" />
         <div>
@@ -61,13 +68,35 @@
         </div>
       </div>
       <audio id="podcastPlayer" controls preload="metadata"></audio>
-      <div class="player-actions">
-        <button class="reaction" data-action="like" aria-label="喜欢">喜欢</button>
-        <button id="voiceButton" class="voice-button">开始语音讨论</button>
-        <button class="reaction" data-action="dislike" aria-label="不喜欢">不喜欢</button>
+      <div id="podcastTranscript" class="podcast-transcript" aria-live="polite">
+        <span class="subtitle-placeholder">选择节目后显示字幕</span>
       </div>
-      <div id="voiceStatus" class="voice-status">播放过程中可随时与 ChatGPT 讨论。建议佩戴耳机。</div>
-      <div id="liveTranscript" class="live-transcript" hidden></div>
+      <div id="discussionTranscript" class="podcast-transcript discussion-transcript" aria-live="polite" hidden>
+        <span class="subtitle-placeholder">开始讨论后，这里会显示你和 AI 的对话。</span>
+      </div>
+      <div id="chapterInfo" class="chapter-info" aria-live="polite">
+        <small>CHAPTER</small>
+        <strong>正在准备语义章节…</strong>
+        <span>DeepSeek 将按实际话题转折生成章节总结。</span>
+      </div>
+      <div class="bottom-controls">
+        <div class="bottom-control-group control-group-left">
+          <button id="previousCue" type="button" disabled>上一章</button>
+          <button id="nextCue" type="button" disabled>下一章</button>
+        </div>
+        <button id="voiceButton" class="voice-button" type="button">
+          <span class="voice-button-label">讨论</span>
+          <span id="discussionStatusIcon" class="discussion-status-icon" data-phase="idle" role="status" aria-label="讨论未激活">
+            <i></i><i></i><i></i>
+          </span>
+        </button>
+        <div class="bottom-control-group control-group-right">
+          <button id="podcastSpeed" type="button" data-rate="1" aria-label="Podcast 播放速度">节目 1×</button>
+          <button id="assistantSpeed" type="button" data-rate="1" aria-label="AI 讨论播放速度">讨论 1×</button>
+          <button id="subtitleButton" class="reaction" type="button" aria-pressed="true">字幕</button>
+        </div>
+      </div>
+      <span id="voiceStatusText" class="sr-only" aria-live="polite">讨论未激活</span>
       <audio id="assistantAudio" autoplay></audio>
     </section>
 
@@ -93,30 +122,25 @@
         <label>
           AI 讨论音色
           <select id="voice">
-            <optgroup label="普通话女声">
-              <option value="zf_xiaobei">小北</option>
-              <option value="zf_xiaoni">小妮</option>
-              <option value="zf_xiaoxiao">晓晓</option>
-              <option value="zf_xiaoyi">小艺</option>
+            <optgroup label="中文女声 · Qwen3-TTS">
+              <option value="Vivian">Vivian（明亮、年轻）</option>
+              <option value="Serena">Serena（温暖、柔和）</option>
             </optgroup>
-            <optgroup label="普通话男声">
-              <option value="zm_yunjian">云健</option>
-              <option value="zm_yunxi">云希</option>
-              <option value="zm_yunxia">云夏</option>
-              <option value="zm_yunyang">云扬</option>
+            <optgroup label="中文男声 · Qwen3-TTS">
+              <option value="Uncle_Fu">Uncle Fu（低沉、成熟）</option>
+              <option value="Dylan">Dylan（年轻、北京口音）</option>
+              <option value="Eric">Eric（活泼、成都口音）</option>
             </optgroup>
-            <optgroup label="英语女声">
-              <option value="af_heart">Heart（美式）</option>
-              <option value="af_bella">Bella（美式）</option>
-              <option value="bf_emma">Emma（英式）</option>
+            <optgroup label="英语男声 · Qwen3-TTS">
+              <option value="Ryan">Ryan（富有节奏感）</option>
+              <option value="Aiden">Aiden（阳光、美式）</option>
             </optgroup>
-            <optgroup label="英语男声">
-              <option value="am_michael">Michael（美式）</option>
-              <option value="am_fenrir">Fenrir（美式）</option>
-              <option value="bm_george">George（英式）</option>
+            <optgroup label="其他语言 · Qwen3-TTS">
+              <option value="Ono_Anna">Ono Anna（日语女声）</option>
+              <option value="Sohee">Sohee（韩语女声）</option>
             </optgroup>
           </select>
-          <small>音色权重首次使用时会由 Spark2 自动下载。</small>
+          <small>Qwen3-TTS 权重首次使用时会由 Spark2 自动下载。</small>
         </label>
         <div class="dialog-actions">
           <span id="saveStatus"></span>
@@ -125,6 +149,6 @@
       </form>
     </dialog>
 
-    <script type="module" src="/static/app.js"></script>
+    <script type="module" src="/static/app.js?v=29"></script>
   </body>
 </html>
