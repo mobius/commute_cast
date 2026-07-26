@@ -16,6 +16,8 @@ UPLOAD_SECRET=<随机长字符串>
 COMMUTECAST_ACCESS_TOKEN=<可选；个人站点建议设置>
 
 PLAYBACK_AI_PROVIDER=deepseek
+STEPFUN_REALTIME_URL=wss://api.stepfun.com/step_plan/v1/realtime
+STEPFUN_REALTIME_MODEL=stepaudio-2.5-realtime
 MINIMAX_API_KEY=<MiniMax API Key>
 MINIMAX_BASE_URL=https://api.minimaxi.com/v1
 MINIMAX_MODEL=MiniMax-M3

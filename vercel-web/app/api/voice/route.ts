@@ -33,11 +33,13 @@ function stepfunTurn(input: {
 }) {
   const apiKey = process.env.STEPFUN_API_KEY;
   if (!apiKey) throw new Error("STEPFUN_API_KEY is not configured");
-  const model = process.env.STEPFUN_REALTIME_MODEL || "step-audio-2-mini";
+  const model = process.env.STEPFUN_REALTIME_MODEL || "stepaudio-2.5-realtime";
+  const realtimeUrl = process.env.STEPFUN_REALTIME_URL
+    || "wss://api.stepfun.com/step_plan/v1/realtime";
 
   return new Promise<{ audio: string; transcript: string }>((resolve, reject) => {
     const socket = new WebSocket(
-      `wss://api.stepfun.com/v1/realtime?model=${encodeURIComponent(model)}`,
+      `${realtimeUrl}?model=${encodeURIComponent(model)}`,
       { headers: { Authorization: `Bearer ${apiKey}` } },
     );
     const audioChunks: Buffer[] = [];
@@ -124,9 +126,15 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("StepFun voice discussion failed", error);
+    const message = error instanceof Error ? error.message : "Voice discussion failed";
+    const paymentRequired = /\b402\b/.test(message);
     return Response.json(
-      { error: error instanceof Error ? error.message : "Voice discussion failed" },
-      { status: 400 },
+      {
+        error: paymentRequired
+          ? "StepFun API 返回 402：请检查账户余额、Realtime 模型权限与 API Key 的计费状态。"
+          : message,
+      },
+      { status: paymentRequired ? 402 : 400 },
     );
   }
 }

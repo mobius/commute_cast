@@ -178,7 +178,12 @@ export function CommuteCast() {
       await playPcm(result.audio);
       setVoicePhase("active"); scheduleResume();
     } catch (cause) {
-      setTurns((current) => [...current, { question: "语音输入", answer: cause instanceof Error ? cause.message : "语音讨论失败" }]);
+      const message = cause instanceof Error ? cause.message : "语音讨论失败";
+      const answer = /\b402\b/.test(message)
+        ? "StepFun API 返回 402：请检查账户余额、Realtime 模型权限与 API Key 的计费状态。"
+        : message;
+      setTurns((current) => [...current, { question: "语音输入", answer }]);
+      setError(answer);
       setVoicePhase("active"); scheduleResume();
     } finally { voiceBusyRef.current = false; }
   }
@@ -202,6 +207,7 @@ export function CommuteCast() {
       micStream.current = stream; micContext.current = context; micProcessor.current = processor; micSource.current = source;
       voiceActiveRef.current = true; setVoiceActive(true); setVoicePhase("active"); setError("");
       const samples = new Uint8Array(analyser.fftSize);
+      let noiseFloor = 0.0025;
       const monitor = () => {
         if (!voiceActiveRef.current) return;
         analyser.getByteTimeDomainData(samples);
@@ -209,7 +215,11 @@ export function CommuteCast() {
         for (const sample of samples) { const value = (sample - 128) / 128; energy += value * value; }
         const volume = Math.sqrt(energy / samples.length);
         const now = performance.now();
-        if (!voiceBusyRef.current && volume > .01) {
+        if (!speakingRef.current && !voiceBusyRef.current) {
+          noiseFloor = noiseFloor * 0.985 + Math.min(volume, 0.012) * 0.015;
+        }
+        const speechThreshold = Math.max(0.0045, noiseFloor * 2.1);
+        if (!voiceBusyRef.current && volume > speechThreshold) {
           if (!speakingRef.current) {
             if (resumeTimer.current) clearTimeout(resumeTimer.current);
             speakingRef.current = true; speechStartedRef.current = now; voiceChunks.current = [];
