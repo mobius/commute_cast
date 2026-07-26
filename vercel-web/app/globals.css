@@ -1,0 +1,103 @@
+:root {
+  color-scheme: light dark;
+  --paper: #f4efe6;
+  --cream: #fffaf1;
+  --ink: #17231d;
+  --muted: #68706a;
+  --green: #174f3a;
+  --lime: #d7ee86;
+  --orange: #e96b37;
+  --line: rgba(23, 35, 29, .15);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #101713;
+    --cream: #18221d;
+    --ink: #eef4ef;
+    --muted: #a3aea7;
+    --green: #8bd8ad;
+    --lime: #d9ef87;
+    --orange: #ff8257;
+    --line: rgba(238, 244, 239, .16);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { min-height: 100%; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--paper);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+button, input, select { font: inherit; }
+button { cursor: pointer; }
+
+.home-shell { width: min(1180px, calc(100% - 40px)); margin: auto; padding: 52px 0 80px; }
+.home-head { min-height: 360px; display: grid; grid-template-columns: 1.5fr 1fr; align-items: center; gap: 54px; border-bottom: 1px solid var(--line); }
+.eyebrow { color: var(--green); font-size: 11px; font-weight: 850; letter-spacing: .18em; }
+h1 { margin: 0; font: 400 clamp(52px, 7vw, 92px)/.94 Georgia, serif; letter-spacing: -.055em; }
+h1 em { color: var(--green); font-weight: 400; }
+.home-head p:not(.eyebrow) { max-width: 560px; color: var(--muted); font-size: 17px; line-height: 1.7; }
+.home-head aside { justify-self: end; width: min(100%, 340px); padding: 28px; border-radius: 26px; color: #fff; background: #174f3a; box-shadow: 0 20px 50px rgba(0,0,0,.18); }
+.home-head aside strong, .home-head aside small { display: block; }
+.home-head aside small { margin-top: 8px; opacity: .7; }
+.access-panel { margin: 24px 0; display: flex; gap: 10px; align-items: center; padding: 16px; border: 1px solid var(--line); border-radius: 18px; }
+.access-panel span { margin-right: auto; color: var(--orange); }
+.access-panel input, .discussion-composer input, .discussion-composer select {
+  min-width: 0; border: 1px solid var(--line); border-radius: 999px; padding: 11px 15px; color: var(--ink); background: var(--cream);
+}
+.access-panel button, .episode-list article > button, .discuss-button, .quiet-button, .chapter-strip button {
+  border: 0; border-radius: 999px; padding: 11px 16px; font-weight: 800;
+}
+.access-panel button, .episode-list article > button { color: #fff; background: #174f3a; }
+.episode-list { display: grid; gap: 14px; padding-top: 54px; }
+.episode-list article { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: center; padding: 24px; border: 1px solid var(--line); border-radius: 22px; background: color-mix(in srgb, var(--cream) 72%, transparent); }
+.episode-list article small { color: var(--green); font-size: 12px; font-weight: 800; }
+.episode-list h2 { margin: 7px 0 9px; font-size: 22px; }
+.episode-list p { max-width: 800px; margin: 0; color: var(--muted); line-height: 1.55; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.tags span { padding: 5px 9px; border-radius: 999px; color: var(--green); background: color-mix(in srgb, var(--green) 10%, transparent); font-size: 12px; }
+
+.player-shell { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; gap: 14px; padding: 22px clamp(18px, 5vw, 70px) max(18px, env(safe-area-inset-bottom)); overflow: hidden; background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--lime) 24%, transparent), transparent 48%), var(--paper); }
+.player-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 20px; }
+.player-head div { text-align: center; min-width: 0; }
+.player-head small, .player-head strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quiet-button, .chapter-strip button { color: var(--ink); border: 1px solid var(--line); background: var(--cream); }
+.caption-stage { align-self: stretch; justify-self: center; width: min(100%, 980px); display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: clamp(16px, 3vw, 34px); overflow: hidden; border: 1px solid var(--line); border-radius: 28px; background: color-mix(in srgb, var(--cream) 86%, transparent); }
+.cue { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 14px; padding: 8px; border: 0; color: var(--muted); background: transparent; text-align: left; opacity: .48; font-size: clamp(17px, 2.2vw, 27px); }
+.cue small { color: var(--green); font-size: 11px; padding-top: .5em; }
+.cue.active { color: var(--ink); opacity: 1; font-size: clamp(28px, 4vw, 52px); font-weight: 750; }
+.discussion-answer { align-self: center; max-width: 860px; }
+.discussion-answer small { color: var(--green); font-weight: 800; text-transform: uppercase; }
+.discussion-answer p { margin: 10px 0; font-size: clamp(26px, 4vw, 48px); line-height: 1.45; }
+.chapter-strip { justify-self: center; width: min(100%, 980px); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+.chapter-strip div { display: grid; text-align: center; }
+.chapter-strip small { color: var(--green); font-size: 10px; font-weight: 850; letter-spacing: .12em; }
+.chapter-strip span { color: var(--muted); font-size: 12px; }
+.discussion-composer { justify-self: center; width: min(100%, 980px); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; }
+.discussion-composer input { width: 100%; }
+.discuss-button { min-width: 104px; color: #102018; background: var(--lime); box-shadow: 0 7px 24px color-mix(in srgb, var(--lime) 25%, transparent); }
+.player-shell audio { justify-self: center; width: min(100%, 820px); }
+
+@media (max-width: 720px) {
+  .home-shell { width: min(100% - 28px, 620px); padding-top: 28px; }
+  .home-head { min-height: 520px; grid-template-columns: 1fr; gap: 24px; }
+  .home-head aside { justify-self: stretch; }
+  .access-panel { align-items: stretch; flex-direction: column; }
+  .episode-list article { grid-template-columns: 1fr; padding: 18px; }
+  .episode-list article > button { justify-self: start; }
+  .player-shell { padding: max(14px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); gap: 9px; }
+  .player-head { grid-template-columns: auto minmax(0, 1fr); }
+  .player-head div { text-align: left; }
+  .caption-stage { padding: 14px 10px; border-radius: 20px; }
+  .cue { grid-template-columns: 48px minmax(0, 1fr); gap: 6px; font-size: 15px; }
+  .cue.active { font-size: clamp(30px, 9vw, 42px); }
+  .chapter-strip { gap: 5px; }
+  .chapter-strip button { padding: 8px; font-size: 10px; }
+  .chapter-strip span { max-height: 2.8em; overflow: hidden; }
+  .discussion-composer { grid-template-columns: 74px minmax(0, 1fr) 76px; gap: 4px; }
+  .discussion-composer input, .discussion-composer select { padding: 9px 7px; font-size: 11px; }
+  .discuss-button { min-width: 0; padding: 8px; }
+}

@@ -1,0 +1,11 @@
+{
+  "framework": "nextjs",
+  "functions": {
+    "app/api/chat/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/internal/publish-daily/route.ts": {
+      "maxDuration": 300
+    }
+  }
+}

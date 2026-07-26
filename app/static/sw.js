@@ -1,5 +1,5 @@
-const CACHE = "commute-cast-v29";
-const ASSETS = ["/", "/static/styles.css?v=29", "/static/app.js?v=29", "/static/icon.svg"];
+const CACHE = "commute-cast-v30";
+const ASSETS = ["/", "/static/styles.css?v=30", "/static/app.js?v=30", "/static/icon.svg"];
 self.addEventListener("install", (event) => event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS))));
 self.addEventListener("activate", (event) => event.waitUntil(
   caches.keys()

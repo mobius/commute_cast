@@ -1,4 +1,4 @@
-from app.services import segment_transcript
+from app.services import segment_transcript, transcript_cues
 
 
 def test_segment_transcript_merges_short_fragments_and_keeps_timestamps():
@@ -40,4 +40,18 @@ def test_segment_transcript_does_not_break_an_unfinished_sentence():
     assert transcript.splitlines() == [
         "[00:00] A long sentence that is still not finished until this point.",
         "[00:18] The next sentence ends here.",
+    ]
+
+
+def test_transcript_cues_carry_speaker_and_end_time():
+    cues = transcript_cues(
+        "[00:01] {host0} Welcome.\n"
+        "[00:04] Same speaker.\n"
+        "[00:08.5] {host1} A response."
+    )
+
+    assert cues == [
+        {"start": 1, "end": 4, "text": "Welcome.", "speaker": "host0"},
+        {"start": 4, "end": 8.5, "text": "Same speaker.", "speaker": "host0"},
+        {"start": 8.5, "text": "A response.", "speaker": "host1"},
     ]

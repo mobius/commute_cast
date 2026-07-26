@@ -18,10 +18,12 @@ from pydantic import BaseModel, Field, HttpUrl
 
 from .config import settings
 from .db import get_profile, init_db, now_iso, session
+from .llm import chat_completion
 from .services import (
     generate_recommendations,
     morning_job,
     pretranscription_status,
+    publish_daily_to_vercel,
     refresh_feeds,
     start_pretranscription,
     today_local,
@@ -84,19 +86,31 @@ async def index() -> FileResponse:
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
-    llm_ok = False
-    llm_error = ""
-    try:
-        headers = {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else {}
-        async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
-            response = await client.get(f"{settings.llm_base_url}/models", headers=headers)
-            response.raise_for_status()
-            llm_ok = any(model.get("id") == settings.llm_model for model in response.json().get("data", []))
-    except Exception as exc:
-        llm_error = str(exc)
+    async def check_ai(endpoint) -> dict[str, Any]:
+        error = ""
+        ok = False
+        headers = {"Authorization": f"Bearer {endpoint.api_key}"} if endpoint.api_key else {}
+        try:
+            async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
+                response = await client.get(f"{endpoint.base_url}/models", headers=headers)
+                response.raise_for_status()
+                models = response.json().get("data", [])
+                ok = not models or any(model.get("id") == endpoint.model for model in models)
+        except Exception as exc:
+            error = str(exc)
+        return {
+            "ok": ok,
+            "provider": endpoint.provider,
+            "model": endpoint.model,
+            "error": error,
+        }
+
+    preprocess = await check_ai(settings.preprocess_ai)
+    playback = await check_ai(settings.playback_ai)
     return {
         "status": "ok",
-        "llm": {"ok": llm_ok, "model": settings.llm_model, "error": llm_error},
+        "llm": preprocess,
+        "ai": {"preprocess": preprocess, "playback": playback},
         "realtime_configured": bool(settings.local_voice_base_url),
         "next_run": scheduler.get_job("morning-recommendations").next_run_time.isoformat()
         if scheduler.running and scheduler.get_job("morning-recommendations")
@@ -112,6 +126,16 @@ async def public_config() -> dict[str, Any]:
         "max_episode_minutes": settings.max_episode_minutes,
         "realtime_configured": bool(settings.local_voice_base_url),
         "realtime_model": settings.openai_realtime_model,
+        "ai": {
+            "preprocess": {
+                "provider": settings.preprocess_ai.provider,
+                "model": settings.preprocess_ai.model,
+            },
+            "playback": {
+                "provider": settings.playback_ai.provider,
+                "model": settings.playback_ai.model,
+            },
+        },
     }
 
 
@@ -183,6 +207,11 @@ async def transcripts_today_start() -> dict[str, object]:
 @app.get("/api/jobs/transcripts/status")
 async def transcripts_status() -> dict[str, object]:
     return pretranscription_status()
+
+
+@app.post("/api/jobs/publish")
+async def publish_now(date: str | None = Query(default=None)) -> dict[str, object]:
+    return await publish_daily_to_vercel(date)
 
 
 @app.post("/api/feedback", status_code=201)
@@ -372,28 +401,21 @@ async def local_voice_discuss(
             question = str(transcription.json().get("text", "")).strip()
             if not question:
                 raise HTTPException(422, "没有识别到清晰语音")
-            llm = await client.post(
-                f"{settings.llm_base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
-                json={
-                    "model": settings.llm_model,
-                    "stream": False,
-                    "max_tokens": 400,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": (
-                                "你是用户的播客共同收听者和思辨伙伴。自然、简洁地回答，通常控制在20秒内。"
-                                "先回应问题，再指出依据、反例或值得追问之处。只能依据提供的节目上下文。\n\n"
-                                + context[:50000]
-                            ),
-                        },
-                        {"role": "user", "content": question},
-                    ],
-                },
+            answer = await chat_completion(
+                settings.playback_ai,
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            "你是用户的播客共同收听者和思辨伙伴。自然、简洁地回答，通常控制在20秒内。"
+                            "先回应问题，再指出依据、反例或值得追问之处。只能依据提供的节目上下文。\n\n"
+                            + context[:50000]
+                        ),
+                    },
+                    {"role": "user", "content": question},
+                ],
+                max_tokens=400,
             )
-            llm.raise_for_status()
-            answer = str(llm.json()["choices"][0]["message"]["content"]).strip()
             speech = await client.post(
                 f"{settings.local_voice_base_url}/audio/speech",
                 data={"input": answer, "model": "qwen3-tts", "voice": selected_voice, "language": language},

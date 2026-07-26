@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from .config import settings
+from .config import AIEndpoint, settings
 
 
 def extract_json(text: str) -> dict[str, Any]:
@@ -23,6 +23,33 @@ def extract_json(text: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("LLM response JSON must be an object")
     return value
+
+
+async def chat_completion(
+    endpoint: AIEndpoint,
+    messages: list[dict[str, str]],
+    *,
+    max_tokens: int,
+    temperature: float | None = None,
+) -> str:
+    headers = {"Authorization": f"Bearer {endpoint.api_key}"} if endpoint.api_key else {}
+    payload: dict[str, Any] = {
+        "model": endpoint.model,
+        "messages": messages,
+    }
+    token_field = "max_completion_tokens" if endpoint.provider == "minimax" else "max_tokens"
+    payload[token_field] = max_tokens
+    if temperature is not None:
+        payload["temperature"] = temperature
+    async with httpx.AsyncClient(
+        trust_env=False, timeout=httpx.Timeout(300, connect=10)
+    ) as client:
+        response = await client.post(
+            f"{endpoint.base_url}/chat/completions", headers=headers, json=payload
+        )
+        response.raise_for_status()
+    content = str(response.json()["choices"][0]["message"]["content"]).strip()
+    return re.sub(r"<think>.*?</think>\s*", "", content, flags=re.DOTALL).strip()
 
 
 async def rank_episodes(
@@ -61,17 +88,9 @@ async def rank_episodes(
             ),
         },
     ]
-    headers = {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else {}
-    payload = {
-        "model": settings.llm_model,
-        "messages": messages,
-        "temperature": 0.2,
-        "max_tokens": 1800,
-    }
-    async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(180, connect=5)) as client:
-        response = await client.post(f"{settings.llm_base_url}/chat/completions", headers=headers, json=payload)
-        response.raise_for_status()
-    content = response.json()["choices"][0]["message"]["content"]
+    content = await chat_completion(
+        settings.preprocess_ai, messages, temperature=0.2, max_tokens=1800
+    )
     value = extract_json(content)
     recommendations = value.get("recommendations", [])
     if not isinstance(recommendations, list):
@@ -106,17 +125,10 @@ async def chapterize_transcript(
             ),
         },
     ]
-    headers = {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else {}
-    payload = {
-        "model": settings.llm_model,
-        "messages": messages,
-        "temperature": 0.15,
-        "max_tokens": 4000,
-    }
-    async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(300, connect=5)) as client:
-        response = await client.post(f"{settings.llm_base_url}/chat/completions", headers=headers, json=payload)
-        response.raise_for_status()
-    value = extract_json(response.json()["choices"][0]["message"]["content"])
+    content = await chat_completion(
+        settings.preprocess_ai, messages, temperature=0.15, max_tokens=4000
+    )
+    value = extract_json(content)
     chapters = value.get("chapters", [])
     if not isinstance(chapters, list):
         raise ValueError("LLM chapters must be a list")

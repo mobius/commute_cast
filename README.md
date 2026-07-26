@@ -1,11 +1,13 @@
 # CommuteCast
 
-每天早上 08:00，从你的 Podcast RSS 中找出最近节目，再由本地 OpenAI-compatible LLM 阅读节目简介/逐字稿并排序。短节目和长节目都会保留，选中一集后可边播放边通过本地语音节点与 AI 讨论。
+每天早上 08:00，从你的 Podcast RSS 中找出最近节目，再由独立配置的预处理 AI 阅读节目简介/逐字稿并排序。短节目和长节目都会保留，选中一集后可边播放边通过另一套播放 AI 讨论。
+
+> Vercel 混合部署正在 `vercel-web/` 中实现：HomeLab 负责每日预处理，Vercel 负责移动播放、Blob/Neon 内容分发和云端 AI 讨论。配置见 [`vercel-web/README.md`](vercel-web/README.md)。
 
 ## 已实现的闭环
 
 - RSS 抓取与 SQLite 去重，支持 Podcasting 2.0 `<podcast:transcript>`（VTT、SRT、JSON、纯文本）。
-- DeepSeek 使用环境变量 `LLM_BASE_URL` 指向的 OpenAI-compatible 接口，默认模型为 `deepseek-v4-flash-dspark`。
+- 预处理和播放讨论使用两套独立的 OpenAI-compatible 配置，可分别接入本地 Spark、OpenAI、DeepSeek、MiniMax、OpenRouter 或自定义供应商。
 - 每天 08:00（默认 `Asia/Shanghai`）自动刷新、分析并生成 5 个候选；可选 ntfy 推送。
 - 内置一组偏投资、AI、科技和人生哲学的英文 RSS；节目卡片显示时长，由用户自行选择短节目或长节目。
 - 喜欢、不喜欢、跳过、完播记录会作为下一次 AI 排序的反馈。
@@ -18,7 +20,8 @@
 flowchart LR
   RSS[Podcast RSS] --> App[CommuteCast / FastAPI]
   App --> DB[(SQLite)]
-  App --> DS[OpenAI-compatible local LLM]
+  App --> Prep[Preprocess AI]
+  App --> Discuss[Playback AI]
   App --> Voice[Local ASR + TTS node]
   Scheduler[08:00 Scheduler] --> App
   App --> Notify[ntfy 可选]
@@ -27,7 +30,7 @@ flowchart LR
   Voice -->|transcript + speech| App
 ```
 
-本地 DeepSeek 负责批量预分析与讨论回答；独立语音节点负责 Whisper 转写和 Qwen3-TTS 语音合成。Podcast 内容和讨论可完全保留在局域网内。若配置 OpenAI API，也可继续把它用于缺失逐字稿时的按需转录。
+预处理 AI 负责推荐排序和语义章节，播放 AI 只负责收听期间的讨论回答；独立语音节点负责 Whisper 转写和 Qwen3-TTS 语音合成。两套 AI 默认都使用本地 Spark，也可以各自使用不同供应商和 API Key。
 
 ## 启动
 
@@ -40,6 +43,8 @@ flowchart LR
 2. 在 `.env` 填入：
 
    - `OPENAI_API_KEY`：启用转录和实时语音；不填也能运行推荐与播放。
+   - `PREPROCESS_AI_*`：推荐排序与章节生成使用的供应商、地址、模型和 API Key。
+   - `PLAYBACK_AI_*`：播放讨论使用的供应商、地址、模型和 API Key。
    - `PODCAST_FEEDS`：可选，逗号分隔；留空使用内置英文订阅，也可启动后在网页设置中逐行修改。
    - `NTFY_URL`：可选；例如 HomeLab 内的 `http://ntfy.home/commute-cast`。
    - `COMMUTECAST_DOMAIN`：建议在 `.env` 设为内网 DNS 名，例如 `commutecast.home.arpa`。
@@ -76,6 +81,7 @@ docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./commutecast
 - 数据保存在 `./data/commute-cast.db`，备份这个文件即可。
 - 只运行一个 Uvicorn worker；调度器内嵌于进程，多 worker 会导致重复执行。
 - 当前版本没有账户系统，应仅暴露在可信 HomeLab/VPN 中，或在现有反向代理前加 SSO。
+- 两套 AI 的 API Key 只从服务端环境变量读取；公共配置与浏览器接口只返回供应商和模型名称。
 - 语音和转录会产生 OpenAI API 费用；只有主动选择节目/开启语音时才调用。DeepSeek 预分析完全走局域网。
 - 未提供时长的节目不会进入推荐；节目没有最长时长限制。没有逐字稿且转录失败时，语音助手会明确只依据简介/AI 摘要，避免假装知道节目原文。
 

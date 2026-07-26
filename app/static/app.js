@@ -118,9 +118,12 @@ async function loadStatus() {
     const [health, config] = await Promise.all([api("/api/health"), api("/api/config/public")]);
     $("#schedule").textContent = `每天 ${config.daily_time} · ${config.timezone}`;
     state.realtimeConfigured = config.realtime_configured;
-    $("#clusterModel").textContent = health.llm.model;
-    $("#clusterDot").className = `status-dot ${health.llm.ok ? "ok" : "bad"}`;
-    $("#clusterStatus").textContent = health.llm.ok ? "spark0 + spark1 在线" : "本地模型暂不可达";
+    const preprocess = health.ai.preprocess;
+    const playback = health.ai.playback;
+    $("#clusterModel").textContent = `预处理 · ${preprocess.provider} / ${preprocess.model}`;
+    $("#playbackModel").textContent = `播放讨论 · ${playback.provider} / ${playback.model}`;
+    $("#clusterDot").className = `status-dot ${preprocess.ok && playback.ok ? "ok" : "bad"}`;
+    $("#clusterStatus").textContent = preprocess.ok && playback.ok ? "两条 AI 链路在线" : "部分 AI 链路不可达";
     if (!config.realtime_configured) {
       $("#voiceButton").disabled = true;
       setVoiceStatus("本地语音节点未配置。", "error");
@@ -646,7 +649,7 @@ $("#settingsForm").addEventListener("submit", async (event) => {
 $("#refreshButton").addEventListener("click", async () => {
   const button = $("#refreshButton");
   button.disabled = true;
-  button.textContent = "DeepSeek 正在分析…";
+  button.textContent = "预处理 AI 正在分析…";
   try {
     const result = await api("/api/jobs/morning", { method: "POST" });
     if (result.refresh.errors.length) {
