@@ -4,7 +4,7 @@ const definitions = {
   minimax: {
     baseURL: process.env.MINIMAX_BASE_URL ?? "https://api.minimaxi.com/v1",
     apiKey: process.env.MINIMAX_API_KEY,
-    model: process.env.MINIMAX_MODEL ?? "MiniMax-M2.7-highspeed",
+    model: process.env.MINIMAX_MODEL ?? "MiniMax-M3",
   },
   deepseek: {
     baseURL: process.env.DEEPSEEK_BASE_URL ?? "https://api.deepseek.com/v1",

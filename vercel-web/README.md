@@ -18,7 +18,7 @@ COMMUTECAST_ACCESS_TOKEN=<可选；个人站点建议设置>
 PLAYBACK_AI_PROVIDER=minimax
 MINIMAX_API_KEY=<MiniMax API Key>
 MINIMAX_BASE_URL=https://api.minimaxi.com/v1
-MINIMAX_MODEL=MiniMax-M2.7-highspeed
+MINIMAX_MODEL=MiniMax-M3
 
 DEEPSEEK_API_KEY=<DeepSeek API Key>
 DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
