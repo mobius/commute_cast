@@ -23,9 +23,12 @@ MINIMAX_MODEL=MiniMax-M2.7-highspeed
 DEEPSEEK_API_KEY=<DeepSeek API Key>
 DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
 DEEPSEEK_MODEL=deepseek-v4-flash
+
+STEPFUN_API_KEY=<StepFun API Key>
+STEPFUN_REALTIME_MODEL=step-audio-2-mini
 ```
 
-所有 Key 都是服务端变量，不要添加 `NEXT_PUBLIC_` 前缀。若同时配置两个供应商，播放器会显示供应商选择；只配置一个时只显示一个。
+所有 Key 都是服务端变量，不要添加 `NEXT_PUBLIC_` 前缀。若同时配置两个文字供应商，播放器会显示供应商选择；语音讨论通过服务端桥接 StepFun Realtime，Key 不会发送到浏览器。
 
 ## 部署
 

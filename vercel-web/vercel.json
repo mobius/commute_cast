@@ -4,6 +4,9 @@
     "app/api/chat/route.ts": {
       "maxDuration": 300
     },
+    "app/api/voice/route.ts": {
+      "maxDuration": 300
+    },
     "app/api/internal/publish-daily/route.ts": {
       "maxDuration": 300
     }

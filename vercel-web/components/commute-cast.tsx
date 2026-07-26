@@ -4,19 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Chapter, TranscriptCue } from "@/lib/types";
 
 type Episode = {
-  id: number;
-  rank: number;
-  score: number;
-  reason: string;
-  highlights: string[];
-  podcast_title: string;
-  title: string;
-  description: string;
-  audio_url: string;
-  image_url: string;
-  duration_seconds?: number;
-  recommendation_date: string;
+  id: number; rank: number; score: number; reason: string; highlights: string[];
+  podcast_title: string; title: string; description: string; audio_url: string;
+  image_url: string; duration_seconds?: number; recommendation_date: string;
 };
+type Turn = { question: string; answer: string };
+type VoicePhase = "idle" | "active" | "listening" | "thinking" | "answering";
 
 function authHeaders(token: string, json = false) {
   const headers: Record<string, string> = {};
@@ -24,13 +17,43 @@ function authHeaders(token: string, json = false) {
   if (json) headers["Content-Type"] = "application/json";
   return headers;
 }
-
 function minutes(seconds?: number) {
   return seconds ? `${Math.ceil(seconds / 60)} 分钟` : "未知时长";
+}
+function pcmBase64(samples: Int16Array) {
+  const bytes = new Uint8Array(samples.buffer);
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(binary);
+}
+function resample(input: Float32Array, inputRate: number) {
+  const ratio = inputRate / 24000;
+  const output = new Int16Array(Math.floor(input.length / ratio));
+  for (let index = 0; index < output.length; index += 1) {
+    const value = Math.max(-1, Math.min(1, input[Math.floor(index * ratio)]));
+    output[index] = value < 0 ? value * 0x8000 : value * 0x7fff;
+  }
+  return output;
 }
 
 export function CommuteCast() {
   const audio = useRef<HTMLAudioElement>(null);
+  const discussionView = useRef<HTMLDivElement>(null);
+  const micStream = useRef<MediaStream | null>(null);
+  const micContext = useRef<AudioContext | null>(null);
+  const micProcessor = useRef<ScriptProcessorNode | null>(null);
+  const voiceActiveRef = useRef(false);
+  const voiceBusyRef = useRef(false);
+  const speakingRef = useRef(false);
+  const lastVoiceRef = useRef(0);
+  const speechStartedRef = useRef(0);
+  const voiceChunks = useRef<Int16Array[]>([]);
+  const resumeRef = useRef(false);
+  const resumeTimer = useRef<number | null>(null);
+
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [token, setToken] = useState("");
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [providers, setProviders] = useState<string[]>([]);
@@ -40,15 +63,19 @@ export function CommuteCast() {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [time, setTime] = useState(0);
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState("");
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [contentMode, setContentMode] = useState<"subtitles" | "discussion">("subtitles");
   const [asking, setAsking] = useState(false);
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>("idle");
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [podcastSpeed, setPodcastSpeed] = useState(1);
+  const [discussionSpeed, setDiscussionSpeed] = useState(1);
+  const [voice, setVoice] = useState("wenrounansheng");
   const [error, setError] = useState("");
 
   async function load(accessToken = token) {
     setError("");
-    const response = await fetch("/api/recommendations", {
-      headers: authHeaders(accessToken),
-    });
+    const response = await fetch("/api/recommendations", { headers: authHeaders(accessToken) });
     if (!response.ok) throw new Error(response.status === 401 ? "需要访问令牌" : "无法读取推荐");
     const data = await response.json();
     setEpisodes(data.episodes);
@@ -57,68 +84,67 @@ export function CommuteCast() {
   }
 
   useEffect(() => {
-    const saved = localStorage.getItem("commute-cast-access-token") ?? "";
-    setToken(saved);
-    load(saved).catch((cause) => setError(cause.message));
-    // Initial load only; token is explicitly applied by the user.
+    const savedToken = localStorage.getItem("commute-cast-access-token") ?? "";
+    const savedTheme = (localStorage.getItem("commute-cast-theme") ?? "") as "light" | "dark";
+    const initialTheme = savedTheme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    setTheme(initialTheme);
+    document.documentElement.dataset.theme = initialTheme;
+    setToken(savedToken);
+    load(savedToken).catch((cause) => setError(cause.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => {
+    if (contentMode === "discussion") {
+      requestAnimationFrame(() => discussionView.current?.scrollTo({
+        top: discussionView.current.scrollHeight, behavior: "smooth",
+      }));
+    }
+  }, [contentMode, turns]);
+  useEffect(() => () => stopVoice(), []);
 
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("commute-cast-theme", next);
+  }
   async function openEpisode(episode: Episode) {
-    setSelected(episode);
-    setAnswer("");
-    const response = await fetch(`/api/episodes/${episode.id}/content`, {
-      headers: authHeaders(token),
-    });
+    const response = await fetch(`/api/episodes/${episode.id}/content`, { headers: authHeaders(token) });
     if (!response.ok) throw new Error("无法读取字幕与章节");
     const data = await response.json();
-    setTranscript(data.transcript);
-    setChapters(data.chapters);
-    window.location.hash = `episode-${episode.id}`;
+    setSelected(episode); setTurns([]); setContentMode("subtitles");
+    setTranscript(data.transcript); setChapters(data.chapters);
+    location.hash = `episode-${episode.id}`;
     requestAnimationFrame(() => audio.current?.play().catch(() => {}));
+  }
+  function closeEpisode() {
+    stopVoice(); audio.current?.pause(); setSelected(null);
+    history.replaceState(null, "", location.pathname);
   }
 
   const activeCue = useMemo(() => {
     let index = -1;
-    transcript.forEach((cue, cueIndex) => {
-      if (cue.start <= time) index = cueIndex;
-    });
+    transcript.forEach((cue, cueIndex) => { if (cue.start <= time) index = cueIndex; });
     return index;
   }, [time, transcript]);
-
   const visibleCues = useMemo(() => {
-    const start = activeCue < 0
-      ? 0
-      : Math.max(0, Math.min(transcript.length - 6, activeCue - 2));
-    return transcript.slice(start, start + 6).map((cue, offset) => ({
-      ...cue,
-      originalIndex: start + offset,
-    }));
+    const start = activeCue < 0 ? 0 : Math.max(0, Math.min(transcript.length - 6, activeCue - 2));
+    return transcript.slice(start, start + 6).map((cue, offset) => ({ ...cue, originalIndex: start + offset }));
   }, [activeCue, transcript]);
-
   const activeChapter = useMemo(() => {
     let index = 0;
-    chapters.forEach((chapter, chapterIndex) => {
-      if (chapter.start_seconds <= time) index = chapterIndex;
-    });
+    chapters.forEach((chapter, chapterIndex) => { if (chapter.start_seconds <= time) index = chapterIndex; });
     return index;
   }, [chapters, time]);
 
   async function discuss() {
     if (!selected || !question.trim() || asking) return;
-    setAsking(true);
-    setAnswer("");
-    audio.current?.pause();
+    setAsking(true); audio.current?.pause(); resumeRef.current = true; setContentMode("discussion");
+    const asked = question.trim();
     try {
       const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: authHeaders(token, true),
-        body: JSON.stringify({
-          episodeId: selected.id,
-          positionSeconds: time,
-          provider,
-          question,
-        }),
+        method: "POST", headers: authHeaders(token, true),
+        body: JSON.stringify({ episodeId: selected.id, positionSeconds: time, provider, question: asked }),
       });
       if (!response.ok || !response.body) {
         const body = await response.json().catch(() => ({}));
@@ -126,133 +152,172 @@ export function CommuteCast() {
       }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
+      let answer = "";
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        setAnswer((current) => current + decoder.decode(value, { stream: true }));
+        answer += decoder.decode(value, { stream: true });
       }
+      setTurns((current) => [...current, { question: asked, answer }]);
       setQuestion("");
     } catch (cause) {
-      setAnswer(cause instanceof Error ? cause.message : "讨论失败");
-    } finally {
-      setAsking(false);
-    }
+      setTurns((current) => [...current, { question: asked, answer: cause instanceof Error ? cause.message : "讨论失败" }]);
+    } finally { setAsking(false); }
   }
 
-  if (selected) {
-    return (
-      <main className="player-shell">
-        <header className="player-head">
-          <button className="quiet-button" onClick={() => {
-            audio.current?.pause();
-            setSelected(null);
-            history.replaceState(null, "", location.pathname);
-          }}>返回列表</button>
-          <div>
-            <small>{selected.podcast_title}</small>
-            <strong>{selected.title}</strong>
-          </div>
-        </header>
+  function scheduleResume() {
+    if (resumeTimer.current) clearTimeout(resumeTimer.current);
+    resumeTimer.current = window.setTimeout(() => {
+      if (!voiceBusyRef.current && !speakingRef.current && resumeRef.current) {
+        setContentMode("subtitles"); audio.current?.play().catch(() => {}); resumeRef.current = false;
+      }
+    }, 10000);
+  }
+  async function playPcm(base64: string) {
+    const context = new AudioContext({ sampleRate: 24000 });
+    const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    const values = new Int16Array(bytes.buffer);
+    const buffer = context.createBuffer(1, values.length, 24000);
+    const channel = buffer.getChannelData(0);
+    values.forEach((value, index) => { channel[index] = value / 32768; });
+    const source = context.createBufferSource();
+    source.buffer = buffer; source.playbackRate.value = discussionSpeed; source.connect(context.destination);
+    await new Promise<void>((resolve) => { source.onended = () => resolve(); source.start(); });
+    await context.close();
+  }
+  async function submitVoice(samples: Int16Array) {
+    if (!selected || voiceBusyRef.current) return;
+    voiceBusyRef.current = true; setVoicePhase("thinking"); setContentMode("discussion");
+    try {
+      const response = await fetch("/api/voice", {
+        method: "POST", headers: authHeaders(token, true),
+        body: JSON.stringify({ episodeId: selected.id, positionSeconds: time, audio: pcmBase64(samples), voice }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "语音讨论失败");
+      setTurns((current) => [...current, { question: "语音输入", answer: result.transcript || "语音回答" }]);
+      setVoicePhase("answering");
+      await playPcm(result.audio);
+      setVoicePhase("active"); scheduleResume();
+    } catch (cause) {
+      setTurns((current) => [...current, { question: "语音输入", answer: cause instanceof Error ? cause.message : "语音讨论失败" }]);
+      setVoicePhase("active"); scheduleResume();
+    } finally { voiceBusyRef.current = false; }
+  }
+  async function startVoice() {
+    if (!selected) return;
+    if (!navigator.mediaDevices) { setError("浏览器不支持麦克风"); return; }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    const context = new AudioContext();
+    const source = context.createMediaStreamSource(stream);
+    const processor = context.createScriptProcessor(4096, 1, 1);
+    processor.onaudioprocess = (event) => {
+      if (!voiceActiveRef.current || voiceBusyRef.current) return;
+      const input = event.inputBuffer.getChannelData(0);
+      const volume = Math.sqrt(input.reduce((sum, value) => sum + value * value, 0) / input.length);
+      const now = performance.now();
+      if (volume > .025) {
+        if (!speakingRef.current) {
+          if (resumeTimer.current) clearTimeout(resumeTimer.current);
+          speakingRef.current = true; speechStartedRef.current = now; voiceChunks.current = [];
+          if (audio.current && !audio.current.paused) resumeRef.current = true;
+          audio.current?.pause(); setVoicePhase("listening"); setContentMode("discussion");
+        }
+        lastVoiceRef.current = now;
+      }
+      if (speakingRef.current) voiceChunks.current.push(resample(input, context.sampleRate));
+      if (speakingRef.current && now - lastVoiceRef.current > 900 && now - speechStartedRef.current > 300) {
+        speakingRef.current = false;
+        const length = voiceChunks.current.reduce((sum, chunk) => sum + chunk.length, 0);
+        const joined = new Int16Array(length);
+        let offset = 0; voiceChunks.current.forEach((chunk) => { joined.set(chunk, offset); offset += chunk.length; });
+        void submitVoice(joined);
+      }
+    };
+    source.connect(processor); processor.connect(context.destination);
+    micStream.current = stream; micContext.current = context; micProcessor.current = processor;
+    voiceActiveRef.current = true; setVoiceActive(true); setVoicePhase("active");
+  }
+  function stopVoice() {
+    voiceActiveRef.current = false; voiceBusyRef.current = false; speakingRef.current = false;
+    if (resumeTimer.current) clearTimeout(resumeTimer.current);
+    micProcessor.current?.disconnect(); micStream.current?.getTracks().forEach((track) => track.stop());
+    micContext.current?.close().catch(() => {});
+    micProcessor.current = null; micStream.current = null; micContext.current = null;
+    setVoiceActive(false); setVoicePhase("idle"); setContentMode("subtitles");
+    if (resumeRef.current) audio.current?.play().catch(() => {});
+    resumeRef.current = false;
+  }
+  function cycleSpeed(kind: "podcast" | "discussion") {
+    const rates = [.75, 1, 1.25, 1.5, 1.75, 2];
+    if (kind === "podcast") {
+      const next = rates[(rates.indexOf(podcastSpeed) + 1) % rates.length];
+      setPodcastSpeed(next); if (audio.current) audio.current.playbackRate = next;
+    } else setDiscussionSpeed(rates[(rates.indexOf(discussionSpeed) + 1) % rates.length]);
+  }
 
-        <section className="caption-stage" aria-live="polite">
-          {answer ? (
-            <div className="discussion-answer">
-              <small>{provider} · 讨论回答</small>
-              <p>{answer}</p>
-            </div>
-          ) : visibleCues.map((cue) => (
-            <button
-              key={`${cue.start}-${cue.text}`}
-              className={`cue ${cue.originalIndex === activeCue ? "active" : ""}`}
-              onClick={() => { if (audio.current) audio.current.currentTime = cue.start; }}
-            >
+  if (selected) return (
+    <main className="player-shell">
+      <header className="player-head">
+        <button className="quiet-button" onClick={closeEpisode}>返回</button>
+        <div><small>{selected.podcast_title}</small><strong>{selected.title}</strong></div>
+        <button className="theme-button" onClick={toggleTheme}>{theme === "dark" ? "☀" : "☾"}</button>
+      </header>
+      <section className="caption-stage" aria-live="polite">
+        {contentMode === "discussion" ? (
+          <div ref={discussionView} className="discussion-feed">
+            {turns.length ? turns.map((turn, index) => (
+              <article key={`${index}-${turn.question}`} className={index === turns.length - 1 ? "active" : ""}>
+                <small>你</small><p>{turn.question}</p><small>AI</small><p>{turn.answer}</p>
+              </article>
+            )) : <p className="placeholder">请开始说话或输入问题。</p>}
+          </div>
+        ) : visibleCues.length ? visibleCues.map((cue) => {
+          const active = cue.originalIndex === activeCue;
+          const words = cue.text.split(/(\s+)/);
+          const cueEnd = cue.end ?? transcript[cue.originalIndex + 1]?.start ?? cue.start + 8;
+          const spoken = active ? Math.floor(words.length * Math.max(0, Math.min(1, (time - cue.start) / Math.max(.2, cueEnd - cue.start)))) : -1;
+          return (
+            <button key={`${cue.start}-${cue.text}`} className={`cue ${active ? "active" : ""}`}
+              onClick={() => { if (audio.current) audio.current.currentTime = cue.start; }}>
               <small>{Math.floor(cue.start / 60)}:{String(Math.floor(cue.start % 60)).padStart(2, "0")}{cue.speaker ? ` · ${cue.speaker}` : ""}</small>
-              <span>{cue.text}</span>
+              <span>{words.map((word, index) => <span key={`${index}-${word}`} className={active && index <= spoken ? "spoken" : ""}>{word}</span>)}</span>
             </button>
-          ))}
-        </section>
-
-        <section className="chapter-strip">
-          <button disabled={activeChapter <= 0} onClick={() => {
-            if (audio.current) audio.current.currentTime = chapters[Math.max(0, activeChapter - 1)].start_seconds;
-          }}>上一章</button>
-          <div>
-            <small>CHAPTER {chapters.length ? activeChapter + 1 : 0} / {chapters.length}</small>
-            <strong>{chapters[activeChapter]?.title ?? "暂无章节"}</strong>
-            <span>{chapters[activeChapter]?.summary}</span>
-          </div>
-          <button disabled={activeChapter >= chapters.length - 1} onClick={() => {
-            if (audio.current) audio.current.currentTime = chapters[Math.min(chapters.length - 1, activeChapter + 1)].start_seconds;
-          }}>下一章</button>
-        </section>
-
-        <section className="discussion-composer">
-          <select value={provider} onChange={(event) => setProvider(event.target.value)}>
-            {providers.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
-          <input
-            value={question}
-            onChange={(event) => setQuestion(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Enter") discuss(); }}
-            placeholder="针对当前内容提问…"
-          />
-          <button className="discuss-button" onClick={discuss} disabled={asking}>
-            {asking ? "思考中" : "讨论"}
-          </button>
-        </section>
-        <audio
-          ref={audio}
-          src={selected.audio_url}
-          controls
-          onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
-        />
-      </main>
-    );
-  }
+          );
+        }) : <p className="placeholder">这期节目没有可用字幕。</p>}
+      </section>
+      <section className="chapter-strip">
+        <button disabled={activeChapter <= 0} onClick={() => { if (audio.current) audio.current.currentTime = chapters[Math.max(0, activeChapter - 1)].start_seconds; }}>上一章</button>
+        <div><small>CHAPTER {chapters.length ? activeChapter + 1 : 0} / {chapters.length}</small><strong>{chapters[activeChapter]?.title ?? "暂无章节"}</strong><span>{chapters[activeChapter]?.summary}</span></div>
+        <button disabled={activeChapter >= chapters.length - 1} onClick={() => { if (audio.current) audio.current.currentTime = chapters[Math.min(chapters.length - 1, activeChapter + 1)].start_seconds; }}>下一章</button>
+      </section>
+      <section className="text-discussion">
+        <select value={provider} onChange={(event) => setProvider(event.target.value)}>{providers.map((name) => <option key={name}>{name}</option>)}</select>
+        <input value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void discuss(); }} placeholder="也可以输入问题…" />
+        <button onClick={() => void discuss()} disabled={asking}>{asking ? "思考中" : "发送"}</button>
+      </section>
+      <audio ref={audio} src={selected.audio_url} controls onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)} />
+      <nav className="control-bar">
+        <button onClick={() => { if (audio.current) audio.current.currentTime = chapters[Math.max(0, activeChapter - 1)]?.start_seconds ?? 0; }}>上一章</button>
+        <button onClick={() => void (voiceActive ? stopVoice() : startVoice())} className={`voice-orb ${voicePhase}`} aria-label={voiceActive ? "结束讨论" : "开始讨论"}><span>●</span><small>{voiceActive ? voicePhase : "讨论"}</small></button>
+        <button onClick={() => { if (audio.current) audio.current.currentTime = chapters[Math.min(chapters.length - 1, activeChapter + 1)]?.start_seconds ?? time; }}>下一章</button>
+        <button onClick={() => cycleSpeed("podcast")}>节目 {podcastSpeed}×</button>
+        <button onClick={() => cycleSpeed("discussion")}>讨论 {discussionSpeed}×</button>
+        <button onClick={() => setContentMode(contentMode === "subtitles" ? "discussion" : "subtitles")}>{contentMode === "subtitles" ? "字幕" : "讨论"}</button>
+      </nav>
+      <select className="voice-select" value={voice} onChange={(event) => setVoice(event.target.value)}>
+        <option value="wenrounansheng">温柔男声</option><option value="qingchunshaonv">青春少女</option>
+        <option value="elegantgentle-female">优雅女声</option><option value="livelybreezy-female">轻快女声</option>
+      </select>
+    </main>
+  );
 
   return (
     <main className="home-shell">
-      <header className="home-head">
-        <div>
-          <p className="eyebrow">YOUR MORNING LISTEN</p>
-          <h1>今天，听点<br /><em>真正值得的。</em></h1>
-          <p>内容由 Spark 每日预处理，播放讨论由你选择的云端 AI 完成。</p>
-        </div>
-        <aside>
-          <strong>{providers.length ? `${providers.length} 个播放 AI 可用` : "正在连接服务"}</strong>
-          <small>{providers.join(" · ") || "等待发布数据"}</small>
-        </aside>
-      </header>
-
-      {error && (
-        <section className="access-panel">
-          <span>{error}</span>
-          <input
-            type="password"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            placeholder="访问令牌（如已启用）"
-          />
-          <button onClick={() => {
-            localStorage.setItem("commute-cast-access-token", token);
-            load(token).catch((cause) => setError(cause.message));
-          }}>连接</button>
-        </section>
-      )}
-
-      <section className="episode-list">
-        {episodes.map((episode) => (
-          <article key={episode.id}>
-            <div>
-              <small>{episode.podcast_title} · {minutes(episode.duration_seconds)} · {Math.round(episode.score * 100)}% MATCH</small>
-              <h2>{episode.title}</h2>
-              <p>{episode.reason}</p>
-              <div className="tags">{episode.highlights?.map((item) => <span key={item}>{item}</span>)}</div>
-            </div>
-            <button onClick={() => openEpisode(episode).catch((cause) => setError(cause.message))}>播放这一期</button>
-          </article>
-        ))}
-      </section>
+      <button className="theme-button home-theme" onClick={toggleTheme}>{theme === "dark" ? "☀ 浅色" : "☾ 深色"}</button>
+      <header className="home-head"><div><p className="eyebrow">YOUR MORNING LISTEN</p><h1>今天，听点<br /><em>真正值得的。</em></h1><p>内容由 Spark 每日预处理，播放讨论由云端 AI 完成。</p></div><aside><strong>{providers.length ? `${providers.length} 个播放 AI 可用` : "正在连接服务"}</strong><small>{providers.join(" · ") || "等待发布数据"}</small></aside></header>
+      {error && <section className="access-panel"><span>{error}</span><input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="访问令牌" /><button onClick={() => { localStorage.setItem("commute-cast-access-token", token); load(token).catch((cause) => setError(cause.message)); }}>连接</button></section>}
+      <section className="episode-list">{episodes.map((episode) => <article key={episode.id}><div><small>{episode.podcast_title} · {minutes(episode.duration_seconds)} · {Math.round(episode.score * 100)}% MATCH</small><h2>{episode.title}</h2><p>{episode.reason}</p><div className="tags">{episode.highlights?.map((item) => <span key={item}>{item}</span>)}</div></div><button onClick={() => openEpisode(episode).catch((cause) => setError(cause.message))}>播放这一期</button></article>)}</section>
     </main>
   );
 }
