@@ -84,14 +84,14 @@ h1 em { color: var(--green); font-weight: 400; }
 .discussion-feed small { color: var(--green); font-size: 11px; font-weight: 900; }
 .discussion-feed p { margin: 4px 0 12px; font-size: clamp(22px, 3.6vw, 44px); line-height: 1.35; }
 .placeholder { color: var(--muted); text-align: center; }
-.text-discussion { justify-self: center; width: min(100%, 980px); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
-.text-discussion input, .text-discussion select, .voice-select { min-width: 0; border: 1px solid var(--line); border-radius: 999px; padding: 8px 12px; color: var(--ink); background: var(--cream); }
-.text-discussion button { border: 0; border-radius: 999px; padding: 8px 14px; color: #102018; background: var(--lime); font-weight: 850; }
+.voice-select { min-width: 0; border: 1px solid var(--line); border-radius: 999px; padding: 8px 12px; color: var(--ink); background: var(--cream); }
 .discuss-button { min-width: 104px; color: #102018; background: var(--lime); box-shadow: 0 7px 24px color-mix(in srgb, var(--lime) 25%, transparent); }
 .player-shell audio { justify-self: center; width: min(100%, 820px); }
-.control-bar { justify-self: center; width: min(100%, 980px); display: grid; grid-template-columns: 1fr 90px 1fr 1fr 1fr 1fr; align-items: center; gap: 5px; }
-.control-bar > button { border: 0; border-radius: 999px; min-height: 42px; color: var(--ink); background: var(--cream); font-size: 11px; font-weight: 800; }
-.control-bar > button:first-child { justify-self: start; }
+.control-bar { justify-self: center; width: min(100%, 980px); display: grid; grid-template-columns: minmax(0, 1fr) 90px minmax(0, 1fr); align-items: center; gap: 10px; }
+.control-bar button { border: 0; border-radius: 999px; min-height: 42px; padding: 6px 10px; color: var(--ink); background: var(--cream); font-size: 11px; font-weight: 800; white-space: nowrap; }
+.control-side { min-width: 0; display: flex; align-items: center; gap: 6px; }
+.control-left { justify-content: flex-start; }
+.control-right { justify-content: flex-end; }
 .voice-orb { grid-column: 2; grid-row: 1; width: 76px; height: 76px; justify-self: center; display: grid; place-content: center; color: #102018 !important; background: var(--lime) !important; border: 4px solid color-mix(in srgb, var(--ink) 12%, transparent) !important; box-shadow: 0 0 0 7px color-mix(in srgb, var(--lime) 20%, transparent), 0 10px 30px rgba(0,0,0,.2); }
 .voice-orb span, .voice-orb small { display: block; }
 .voice-orb.listening, .voice-orb.answering { animation: voice-pulse 1s ease-in-out infinite; }
@@ -116,10 +116,9 @@ h1 em { color: var(--green); font-weight: 400; }
   .chapter-strip { gap: 5px; }
   .chapter-strip button { padding: 8px; font-size: 10px; }
   .chapter-strip span { max-height: 2.8em; overflow: hidden; }
-  .text-discussion { grid-template-columns: 72px minmax(0, 1fr) 58px; }
-  .text-discussion input, .text-discussion select { font-size: 10px; padding: 7px; }
-  .control-bar { grid-template-columns: 1fr 76px 1fr 1fr 1fr 1fr; }
+  .control-bar { grid-template-columns: minmax(0, 1fr) 76px minmax(0, 1fr); gap: 5px; }
   .voice-orb { width: 68px; height: 68px; }
-  .control-bar > button { font-size: 9px; padding: 5px; }
+  .control-side { gap: 3px; }
+  .control-bar button { min-height: 38px; font-size: 9px; padding: 5px 6px; }
   .voice-select { display: none; }
 }

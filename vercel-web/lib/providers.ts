@@ -22,7 +22,7 @@ export function configuredProviders() {
 }
 
 export function playbackModel(requested?: string) {
-  const fallback = process.env.PLAYBACK_AI_PROVIDER ?? "minimax";
+  const fallback = process.env.PLAYBACK_AI_PROVIDER ?? "deepseek";
   const name = (requested || fallback) as PlaybackProvider;
   const definition = definitions[name];
   if (!definition || !definition.apiKey) {

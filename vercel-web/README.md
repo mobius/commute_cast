@@ -15,7 +15,7 @@
 UPLOAD_SECRET=<随机长字符串>
 COMMUTECAST_ACCESS_TOKEN=<可选；个人站点建议设置>
 
-PLAYBACK_AI_PROVIDER=minimax
+PLAYBACK_AI_PROVIDER=deepseek
 MINIMAX_API_KEY=<MiniMax API Key>
 MINIMAX_BASE_URL=https://api.minimaxi.com/v1
 MINIMAX_MODEL=MiniMax-M3

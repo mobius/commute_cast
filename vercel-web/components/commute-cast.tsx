@@ -10,6 +10,13 @@ type Episode = {
 };
 type Turn = { question: string; answer: string };
 type VoicePhase = "idle" | "active" | "listening" | "thinking" | "answering";
+const voicePhaseLabels: Record<VoicePhase, string> = {
+  idle: "讨论",
+  active: "已激活",
+  listening: "倾听中",
+  thinking: "生成中",
+  answering: "回答中",
+};
 
 function authHeaders(token: string, json = false) {
   const headers: Record<string, string> = {};
@@ -44,6 +51,8 @@ export function CommuteCast() {
   const micStream = useRef<MediaStream | null>(null);
   const micContext = useRef<AudioContext | null>(null);
   const micProcessor = useRef<ScriptProcessorNode | null>(null);
+  const micSource = useRef<MediaStreamAudioSourceNode | null>(null);
+  const vadFrame = useRef<number | null>(null);
   const voiceActiveRef = useRef(false);
   const voiceBusyRef = useRef(false);
   const speakingRef = useRef(false);
@@ -56,16 +65,12 @@ export function CommuteCast() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [token, setToken] = useState("");
   const [episodes, setEpisodes] = useState<Episode[]>([]);
-  const [providers, setProviders] = useState<string[]>([]);
-  const [provider, setProvider] = useState("minimax");
   const [selected, setSelected] = useState<Episode | null>(null);
   const [transcript, setTranscript] = useState<TranscriptCue[]>([]);
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [time, setTime] = useState(0);
-  const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [contentMode, setContentMode] = useState<"subtitles" | "discussion">("subtitles");
-  const [asking, setAsking] = useState(false);
   const [voicePhase, setVoicePhase] = useState<VoicePhase>("idle");
   const [voiceActive, setVoiceActive] = useState(false);
   const [podcastSpeed, setPodcastSpeed] = useState(1);
@@ -79,8 +84,6 @@ export function CommuteCast() {
     if (!response.ok) throw new Error(response.status === 401 ? "需要访问令牌" : "无法读取推荐");
     const data = await response.json();
     setEpisodes(data.episodes);
-    setProviders(data.providers);
-    if (data.providers.length && !data.providers.includes(provider)) setProvider(data.providers[0]);
   }
 
   useEffect(() => {
@@ -137,34 +140,6 @@ export function CommuteCast() {
     return index;
   }, [chapters, time]);
 
-  async function discuss() {
-    if (!selected || !question.trim() || asking) return;
-    setAsking(true); audio.current?.pause(); resumeRef.current = true; setContentMode("discussion");
-    const asked = question.trim();
-    try {
-      const response = await fetch("/api/chat", {
-        method: "POST", headers: authHeaders(token, true),
-        body: JSON.stringify({ episodeId: selected.id, positionSeconds: time, provider, question: asked }),
-      });
-      if (!response.ok || !response.body) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.error || "讨论请求失败");
-      }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let answer = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        answer += decoder.decode(value, { stream: true });
-      }
-      setTurns((current) => [...current, { question: asked, answer }]);
-      setQuestion("");
-    } catch (cause) {
-      setTurns((current) => [...current, { question: asked, answer: cause instanceof Error ? cause.message : "讨论失败" }]);
-    } finally { setAsking(false); }
-  }
-
   function scheduleResume() {
     if (resumeTimer.current) clearTimeout(resumeTimer.current);
     resumeTimer.current = window.setTimeout(() => {
@@ -195,7 +170,10 @@ export function CommuteCast() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "语音讨论失败");
-      setTurns((current) => [...current, { question: "语音输入", answer: result.transcript || "语音回答" }]);
+      setTurns((current) => [...current, {
+        question: result.question || "语音输入",
+        answer: result.answer || result.transcript || "语音回答",
+      }]);
       setVoicePhase("answering");
       await playPcm(result.audio);
       setVoicePhase("active"); scheduleResume();
@@ -207,43 +185,62 @@ export function CommuteCast() {
   async function startVoice() {
     if (!selected) return;
     if (!navigator.mediaDevices) { setError("浏览器不支持麦克风"); return; }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    const context = new AudioContext();
-    const source = context.createMediaStreamSource(stream);
-    const processor = context.createScriptProcessor(4096, 1, 1);
-    processor.onaudioprocess = (event) => {
-      if (!voiceActiveRef.current || voiceBusyRef.current) return;
-      const input = event.inputBuffer.getChannelData(0);
-      const volume = Math.sqrt(input.reduce((sum, value) => sum + value * value, 0) / input.length);
-      const now = performance.now();
-      if (volume > .025) {
-        if (!speakingRef.current) {
-          if (resumeTimer.current) clearTimeout(resumeTimer.current);
-          speakingRef.current = true; speechStartedRef.current = now; voiceChunks.current = [];
-          if (audio.current && !audio.current.paused) resumeRef.current = true;
-          audio.current?.pause(); setVoicePhase("listening"); setContentMode("discussion");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const context = new AudioContext();
+      await context.resume();
+      const source = context.createMediaStreamSource(stream);
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024; analyser.smoothingTimeConstant = .35;
+      const processor = context.createScriptProcessor(4096, 1, 1);
+      processor.onaudioprocess = (event) => {
+        if (voiceActiveRef.current && speakingRef.current && !voiceBusyRef.current) {
+          voiceChunks.current.push(resample(event.inputBuffer.getChannelData(0), context.sampleRate));
         }
-        lastVoiceRef.current = now;
-      }
-      if (speakingRef.current) voiceChunks.current.push(resample(input, context.sampleRate));
-      if (speakingRef.current && now - lastVoiceRef.current > 900 && now - speechStartedRef.current > 300) {
-        speakingRef.current = false;
-        const length = voiceChunks.current.reduce((sum, chunk) => sum + chunk.length, 0);
-        const joined = new Int16Array(length);
-        let offset = 0; voiceChunks.current.forEach((chunk) => { joined.set(chunk, offset); offset += chunk.length; });
-        void submitVoice(joined);
-      }
-    };
-    source.connect(processor); processor.connect(context.destination);
-    micStream.current = stream; micContext.current = context; micProcessor.current = processor;
-    voiceActiveRef.current = true; setVoiceActive(true); setVoicePhase("active");
+      };
+      source.connect(analyser); source.connect(processor); processor.connect(context.destination);
+      micStream.current = stream; micContext.current = context; micProcessor.current = processor; micSource.current = source;
+      voiceActiveRef.current = true; setVoiceActive(true); setVoicePhase("active"); setError("");
+      const samples = new Uint8Array(analyser.fftSize);
+      const monitor = () => {
+        if (!voiceActiveRef.current) return;
+        analyser.getByteTimeDomainData(samples);
+        let energy = 0;
+        for (const sample of samples) { const value = (sample - 128) / 128; energy += value * value; }
+        const volume = Math.sqrt(energy / samples.length);
+        const now = performance.now();
+        if (!voiceBusyRef.current && volume > .01) {
+          if (!speakingRef.current) {
+            if (resumeTimer.current) clearTimeout(resumeTimer.current);
+            speakingRef.current = true; speechStartedRef.current = now; voiceChunks.current = [];
+            if (audio.current && !audio.current.paused) resumeRef.current = true;
+            audio.current?.pause(); setVoicePhase("listening"); setContentMode("discussion");
+          }
+          lastVoiceRef.current = now;
+        } else if (speakingRef.current && now - lastVoiceRef.current > 900 && now - speechStartedRef.current > 300) {
+          speakingRef.current = false;
+          const length = voiceChunks.current.reduce((sum, chunk) => sum + chunk.length, 0);
+          const joined = new Int16Array(length);
+          let offset = 0; voiceChunks.current.forEach((chunk) => { joined.set(chunk, offset); offset += chunk.length; });
+          if (joined.length > 2400) void submitVoice(joined);
+          else setVoicePhase("active");
+        }
+        vadFrame.current = requestAnimationFrame(monitor);
+      };
+      monitor();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法启动麦克风");
+      stopVoice();
+    }
   }
   function stopVoice() {
     voiceActiveRef.current = false; voiceBusyRef.current = false; speakingRef.current = false;
     if (resumeTimer.current) clearTimeout(resumeTimer.current);
-    micProcessor.current?.disconnect(); micStream.current?.getTracks().forEach((track) => track.stop());
+    if (vadFrame.current) cancelAnimationFrame(vadFrame.current);
+    vadFrame.current = null;
+    micProcessor.current?.disconnect(); micSource.current?.disconnect(); micStream.current?.getTracks().forEach((track) => track.stop());
     micContext.current?.close().catch(() => {});
-    micProcessor.current = null; micStream.current = null; micContext.current = null;
+    micProcessor.current = null; micSource.current = null; micStream.current = null; micContext.current = null;
     setVoiceActive(false); setVoicePhase("idle"); setContentMode("subtitles");
     if (resumeRef.current) audio.current?.play().catch(() => {});
     resumeRef.current = false;
@@ -291,19 +288,18 @@ export function CommuteCast() {
         <div><small>CHAPTER {chapters.length ? activeChapter + 1 : 0} / {chapters.length}</small><strong>{chapters[activeChapter]?.title ?? "暂无章节"}</strong><span>{chapters[activeChapter]?.summary}</span></div>
         <button disabled={activeChapter >= chapters.length - 1} onClick={() => { if (audio.current) audio.current.currentTime = chapters[Math.min(chapters.length - 1, activeChapter + 1)].start_seconds; }}>下一章</button>
       </section>
-      <section className="text-discussion">
-        <select value={provider} onChange={(event) => setProvider(event.target.value)}>{providers.map((name) => <option key={name}>{name}</option>)}</select>
-        <input value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void discuss(); }} placeholder="也可以输入问题…" />
-        <button onClick={() => void discuss()} disabled={asking}>{asking ? "思考中" : "发送"}</button>
-      </section>
       <audio ref={audio} src={selected.audio_url} controls onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)} />
       <nav className="control-bar">
-        <button onClick={() => { if (audio.current) audio.current.currentTime = chapters[Math.max(0, activeChapter - 1)]?.start_seconds ?? 0; }}>上一章</button>
-        <button onClick={() => void (voiceActive ? stopVoice() : startVoice())} className={`voice-orb ${voicePhase}`} aria-label={voiceActive ? "结束讨论" : "开始讨论"}><span>●</span><small>{voiceActive ? voicePhase : "讨论"}</small></button>
-        <button onClick={() => { if (audio.current) audio.current.currentTime = chapters[Math.min(chapters.length - 1, activeChapter + 1)]?.start_seconds ?? time; }}>下一章</button>
-        <button onClick={() => cycleSpeed("podcast")}>节目 {podcastSpeed}×</button>
-        <button onClick={() => cycleSpeed("discussion")}>讨论 {discussionSpeed}×</button>
-        <button onClick={() => setContentMode(contentMode === "subtitles" ? "discussion" : "subtitles")}>{contentMode === "subtitles" ? "字幕" : "讨论"}</button>
+        <div className="control-side control-left">
+          <button onClick={() => { if (audio.current) audio.current.currentTime = chapters[Math.max(0, activeChapter - 1)]?.start_seconds ?? 0; }}>上一章</button>
+          <button onClick={() => { if (audio.current) audio.current.currentTime = chapters[Math.min(chapters.length - 1, activeChapter + 1)]?.start_seconds ?? time; }}>下一章</button>
+        </div>
+        <button onClick={() => void (voiceActive ? stopVoice() : startVoice())} className={`voice-orb ${voicePhase}`} aria-label={voiceActive ? "结束讨论" : "开始讨论"}><span>●</span><small>{voicePhaseLabels[voicePhase]}</small></button>
+        <div className="control-side control-right">
+          <button onClick={() => cycleSpeed("podcast")}>节目 {podcastSpeed}×</button>
+          <button onClick={() => cycleSpeed("discussion")}>讨论 {discussionSpeed}×</button>
+          <button onClick={() => setContentMode(contentMode === "subtitles" ? "discussion" : "subtitles")}>{contentMode === "subtitles" ? "字幕" : "讨论"}</button>
+        </div>
       </nav>
       <select className="voice-select" value={voice} onChange={(event) => setVoice(event.target.value)}>
         <option value="wenrounansheng">温柔男声</option><option value="qingchunshaonv">青春少女</option>
@@ -315,7 +311,7 @@ export function CommuteCast() {
   return (
     <main className="home-shell">
       <button className="theme-button home-theme" onClick={toggleTheme}>{theme === "dark" ? "☀ 浅色" : "☾ 深色"}</button>
-      <header className="home-head"><div><p className="eyebrow">YOUR MORNING LISTEN</p><h1>今天，听点<br /><em>真正值得的。</em></h1><p>内容由 Spark 每日预处理，播放讨论由云端 AI 完成。</p></div><aside><strong>{providers.length ? `${providers.length} 个播放 AI 可用` : "正在连接服务"}</strong><small>{providers.join(" · ") || "等待发布数据"}</small></aside></header>
+      <header className="home-head"><div><p className="eyebrow">YOUR MORNING LISTEN</p><h1>今天，听点<br /><em>真正值得的。</em></h1><p>内容由 Spark 每日预处理，语音输入由 StepFun 处理，讨论推理默认使用 DeepSeek。</p></div><aside><strong>云端播放服务</strong><small>DeepSeek · StepFun Realtime</small></aside></header>
       {error && <section className="access-panel"><span>{error}</span><input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="访问令牌" /><button onClick={() => { localStorage.setItem("commute-cast-access-token", token); load(token).catch((cause) => setError(cause.message)); }}>连接</button></section>}
       <section className="episode-list">{episodes.map((episode) => <article key={episode.id}><div><small>{episode.podcast_title} · {minutes(episode.duration_seconds)} · {Math.round(episode.score * 100)}% MATCH</small><h2>{episode.title}</h2><p>{episode.reason}</p><div className="tags">{episode.highlights?.map((item) => <span key={item}>{item}</span>)}</div></div><button onClick={() => openEpisode(episode).catch((cause) => setError(cause.message))}>播放这一期</button></article>)}</section>
     </main>
