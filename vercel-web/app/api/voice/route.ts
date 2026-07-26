@@ -154,6 +154,10 @@ export async function POST(request: Request) {
           controller.close();
         }).catch((error) => {
           const message = error instanceof Error ? error.message : "Voice discussion failed";
+          console.error("StepFun streaming discussion failed", {
+            message,
+            region: process.env.VERCEL_REGION || "local",
+          });
           emit({
             type: "error",
             error: /\b402\b/.test(message)
