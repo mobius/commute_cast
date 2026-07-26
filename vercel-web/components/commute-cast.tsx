@@ -208,6 +208,16 @@ export function CommuteCast() {
       voiceActiveRef.current = true; setVoiceActive(true); setVoicePhase("active"); setError("");
       const samples = new Uint8Array(analyser.fftSize);
       let noiseFloor = 0.0025;
+      const finishSpeech = () => {
+        speakingRef.current = false;
+        const length = voiceChunks.current.reduce((sum, chunk) => sum + chunk.length, 0);
+        const joined = new Int16Array(length);
+        let offset = 0;
+        voiceChunks.current.forEach((chunk) => { joined.set(chunk, offset); offset += chunk.length; });
+        voiceChunks.current = [];
+        if (joined.length > 2400) void submitVoice(joined);
+        else setVoicePhase("active");
+      };
       const monitor = () => {
         if (!voiceActiveRef.current) return;
         analyser.getByteTimeDomainData(samples);
@@ -219,7 +229,10 @@ export function CommuteCast() {
           noiseFloor = noiseFloor * 0.985 + Math.min(volume, 0.012) * 0.015;
         }
         const speechThreshold = Math.max(0.0045, noiseFloor * 2.1);
-        if (!voiceBusyRef.current && volume > speechThreshold) {
+        const silenceThreshold = Math.max(0.0035, noiseFloor * 1.35);
+        if (speakingRef.current && now - speechStartedRef.current > 12000) {
+          finishSpeech();
+        } else if (!voiceBusyRef.current && volume > speechThreshold) {
           if (!speakingRef.current) {
             if (resumeTimer.current) clearTimeout(resumeTimer.current);
             speakingRef.current = true; speechStartedRef.current = now; voiceChunks.current = [];
@@ -227,13 +240,13 @@ export function CommuteCast() {
             audio.current?.pause(); setVoicePhase("listening"); setContentMode("discussion");
           }
           lastVoiceRef.current = now;
-        } else if (speakingRef.current && now - lastVoiceRef.current > 900 && now - speechStartedRef.current > 300) {
-          speakingRef.current = false;
-          const length = voiceChunks.current.reduce((sum, chunk) => sum + chunk.length, 0);
-          const joined = new Int16Array(length);
-          let offset = 0; voiceChunks.current.forEach((chunk) => { joined.set(chunk, offset); offset += chunk.length; });
-          if (joined.length > 2400) void submitVoice(joined);
-          else setVoicePhase("active");
+        } else if (speakingRef.current) {
+          if (volume > silenceThreshold) lastVoiceRef.current = now;
+          const silentFor = now - lastVoiceRef.current;
+          const speakingFor = now - speechStartedRef.current;
+          if (silentFor > 700 && speakingFor > 300) {
+            finishSpeech();
+          }
         }
         vadFrame.current = requestAnimationFrame(monitor);
       };
