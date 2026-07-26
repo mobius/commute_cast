@@ -17,6 +17,8 @@ from .llm import chapterize_transcript, rank_episodes
 
 
 logger = logging.getLogger(__name__)
+MAX_SUBTITLE_CHARS = 120
+MAX_SUBTITLE_SECONDS = 30
 _pretranscription_task: asyncio.Task[None] | None = None
 _pretranscription_status: dict[str, object] = {
     "running": False,
@@ -53,11 +55,16 @@ def segment_transcript(raw_segments: list[dict[str, object]]) -> str:
         pause = start - float(current["end"])
         combined_length = len(str(current["text"])) + len(text)
         current_ends_sentence = bool(re.search(r'[。！？.!?][”’"\')\]】]*$', str(current["text"])))
-        size_boundary = duration > 15 or combined_length > 120
+        size_boundary = (
+            duration > MAX_SUBTITLE_SECONDS
+            or combined_length > MAX_SUBTITLE_CHARS
+        )
         if (
             speaker != str(current.get("speaker") or "")
             or pause > 2
-            or (size_boundary and current_ends_sentence)
+            # ASR occasionally emits long stretches without punctuation. The
+            # hard boundary prevents those fragments becoming one giant cue.
+            or size_boundary
         ):
             sections.append(current)
             current = {"start": start, "end": end, "text": text, "speaker": speaker}
@@ -76,13 +83,40 @@ def segment_transcript(raw_segments: list[dict[str, object]]) -> str:
     previous_speaker = ""
     for section in sections:
         speaker = str(section.get("speaker") or "")
-        marker = f"{{{speaker}}} " if speaker and speaker != previous_speaker else ""
-        lines.append(
-            f"[{int(section['start']) // 60:02d}:{int(section['start']) % 60:02d}] "
-            f"{marker}{section['text']}"
-        )
-        if speaker:
-            previous_speaker = speaker
+        text = str(section["text"]).strip()
+        chunks: list[str] = []
+        while len(text) > MAX_SUBTITLE_CHARS:
+            window = text[: MAX_SUBTITLE_CHARS + 1]
+            candidates = [
+                window.rfind(mark)
+                for mark in ("。", "！", "？", ".", "!", "?", "；", ";", "，", ",", " ")
+            ]
+            cut = max(candidates)
+            if cut < MAX_SUBTITLE_CHARS // 2:
+                cut = MAX_SUBTITLE_CHARS
+            elif window[cut] != " ":
+                cut += 1
+            chunks.append(text[:cut].strip())
+            text = text[cut:].strip()
+        if text:
+            chunks.append(text)
+
+        section_start = float(section["start"])
+        section_end = float(section["end"])
+        total_chars = max(1, sum(len(chunk) for chunk in chunks))
+        consumed_chars = 0
+        for chunk in chunks:
+            chunk_start = section_start + (
+                (section_end - section_start) * consumed_chars / total_chars
+            )
+            marker = f"{{{speaker}}} " if speaker and speaker != previous_speaker else ""
+            lines.append(
+                f"[{int(chunk_start) // 60:02d}:{int(chunk_start) % 60:02d}] "
+                f"{marker}{chunk}"
+            )
+            consumed_chars += len(chunk)
+            if speaker:
+                previous_speaker = speaker
     return "\n".join(lines)
 
 

@@ -82,6 +82,7 @@ const state = {
   voiceSessionActive: false,
   voiceBusy: false,
   resumeAfterDiscussion: false,
+  discussionResumeTimer: null,
   subtitleCues: [],
   contentMode: "subtitles",
   discussionTurns: [],
@@ -215,6 +216,15 @@ function resetDiscussion() {
   setContentMode("subtitles");
 }
 
+function scrollDiscussionToLatest(behavior = "smooth") {
+  const view = $("#discussionTranscript");
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      view.scrollTo({ top: view.scrollHeight, behavior });
+    });
+  });
+}
+
 function setContentMode(mode) {
   state.contentMode = mode === "discussion" ? "discussion" : "subtitles";
   const showingDiscussion = state.contentMode === "discussion";
@@ -226,6 +236,7 @@ function setContentMode(mode) {
     "aria-label",
     showingDiscussion ? "当前显示讨论，点击切换到字幕" : "当前显示字幕，点击切换到讨论",
   );
+  if (showingDiscussion) scrollDiscussionToLatest();
 }
 
 function renderDiscussion() {
@@ -240,7 +251,7 @@ function renderDiscussion() {
       <div class="discussion-line assistant"><small>AI</small><p>${escapeHtml(turn.answer)}</p></div>
     </section>
   `).join("");
-  view.lastElementChild?.scrollIntoView({ block: "center", behavior: "smooth" });
+  scrollDiscussionToLatest();
 }
 
 function resetChapters() {
@@ -256,6 +267,8 @@ function showSubtitleMessage(message) {
 }
 
 function parseTranscript(text) {
+  const maxCueChars = 120;
+  const maxCueSeconds = 30;
   const fragments = [];
   const pattern = /^\[(\d+):(\d{2})(?:\.(\d+))?\]\s*(?:\{(host\d+)\}\s*)?(.+)$/;
   let activeSpeaker = "";
@@ -269,11 +282,45 @@ function parseTranscript(text) {
       text: match[5],
     });
   }
+  const boundedFragments = fragments.flatMap((fragment, index) => {
+    const chunks = [];
+    let remaining = fragment.text.trim();
+    while (remaining.length > maxCueChars) {
+      const window = remaining.slice(0, maxCueChars + 1);
+      const candidates = ["。", "！", "？", ".", "!", "?", "；", ";", "，", ",", " "]
+        .map((mark) => window.lastIndexOf(mark));
+      let cut = Math.max(...candidates);
+      if (cut < maxCueChars / 2) cut = maxCueChars;
+      else if (window[cut] !== " ") cut += 1;
+      chunks.push(remaining.slice(0, cut).trim());
+      remaining = remaining.slice(cut).trim();
+    }
+    if (remaining) chunks.push(remaining);
+    if (chunks.length === 1) return [{ ...fragment, text: chunks[0] }];
+    const nextStart = fragments[index + 1]?.start;
+    const availableDuration = Math.max(
+      chunks.length,
+      Number.isFinite(nextStart) ? nextStart - fragment.start : chunks.length * 3,
+    );
+    return chunks.map((chunk, chunkIndex) => ({
+      ...fragment,
+      start: fragment.start + availableDuration * chunkIndex / chunks.length,
+      text: chunk,
+    }));
+  });
   const cues = [];
   const endsSentence = (value) => /[。！？.!?][”’"')\]】]*$/.test(value.trim());
-  for (const fragment of fragments) {
+  for (const fragment of boundedFragments) {
     const current = cues.at(-1);
-    if (current && current.speaker === fragment.speaker && !endsSentence(current.text)) {
+    const combinedLength = current ? current.text.length + fragment.text.length + 1 : 0;
+    const combinedDuration = current ? fragment.start - current.start : 0;
+    if (
+      current
+      && current.speaker === fragment.speaker
+      && !endsSentence(current.text)
+      && combinedLength <= maxCueChars
+      && combinedDuration <= maxCueSeconds
+    ) {
       const separator = /^[，。！？,.!?;；:：]/.test(fragment.text) ? "" : " ";
       current.text += `${separator}${fragment.text}`;
     } else {
@@ -474,6 +521,29 @@ async function startVoice() {
   }
 }
 
+function cancelDiscussionResume() {
+  if (state.discussionResumeTimer) window.clearTimeout(state.discussionResumeTimer);
+  state.discussionResumeTimer = null;
+}
+
+function scheduleDiscussionResume() {
+  cancelDiscussionResume();
+  setVoiceStatus("AI 回答完成。10 秒内可以继续说话，否则将恢复节目。", "active");
+  state.discussionResumeTimer = window.setTimeout(() => {
+    state.discussionResumeTimer = null;
+    if (
+      !state.voiceSessionActive
+      || state.voiceBusy
+      || state.vadSpeaking
+      || !state.resumeAfterDiscussion
+    ) return;
+    setContentMode("subtitles");
+    $("#podcastPlayer").play().catch(() => {});
+    state.resumeAfterDiscussion = false;
+    setVoiceStatus("节目已继续。正在等待你再次说话。", "active");
+  }, 10000);
+}
+
 function startVoiceActivityDetection(mic) {
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   const context = new AudioContextClass();
@@ -499,7 +569,8 @@ function startVoiceActivityDetection(mic) {
       if (!state.vadSpeaking) {
         state.vadSpeaking = true;
         state.vadSpeechStartedAt = now;
-        state.resumeAfterDiscussion = !$("#podcastPlayer").paused;
+        cancelDiscussionResume();
+        if (!$("#podcastPlayer").paused) state.resumeAfterDiscussion = true;
         $("#podcastPlayer").pause();
         beginVoiceCapture();
         setVoiceStatus("正在聆听…", "listening");
@@ -537,6 +608,7 @@ function beginVoiceCapture() {
 async function submitLocalVoiceTurn() {
   const button = $("#voiceButton");
   state.voiceBusy = true;
+  let answerCompleted = false;
   setVoiceStatus("Spark2 正在识别，Spark0/1 正在思考…", "transforming");
   try {
     const blob = new Blob(state.localChunks, { type: state.localChunks[0]?.type || "audio/webm" });
@@ -557,6 +629,7 @@ async function submitLocalVoiceTurn() {
       assistant.onerror = resolve;
       assistant.play().catch(resolve);
     });
+    answerCompleted = true;
   } catch (error) {
     setVoiceStatus(`本地语音讨论失败：${error.message}`, "error");
   } finally {
@@ -565,22 +638,23 @@ async function submitLocalVoiceTurn() {
     state.localChunks = [];
     if (state.voiceSessionActive) {
       const shouldResume = state.resumeAfterDiscussion;
-      if (shouldResume) {
+      if (shouldResume && answerCompleted) scheduleDiscussionResume();
+      else if (shouldResume) {
         setContentMode("subtitles");
         $("#podcastPlayer").play().catch(() => {});
+        state.resumeAfterDiscussion = false;
+        setVoiceStatus("讨论未完成，节目已继续。正在等待你再次说话。", "active");
+      } else {
+        setVoiceStatus("讨论完成。正在等待你再次说话。", "active");
       }
-      setVoiceStatus(
-        shouldResume ? "讨论完成，节目已继续。正在等待你再次说话。" : "讨论完成。正在等待你再次说话。",
-        "active",
-      );
       setVoiceButtonLabel("结束");
       button.classList.add("active");
     }
-    state.resumeAfterDiscussion = false;
   }
 }
 
 function stopVoice() {
+  cancelDiscussionResume();
   state.voiceSessionActive = false;
   state.voiceBusy = false;
   state.vadSpeaking = false;

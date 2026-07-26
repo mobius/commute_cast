@@ -1,4 +1,4 @@
-from app.services import segment_transcript
+from app.services import MAX_SUBTITLE_CHARS, segment_transcript
 
 
 def test_segment_transcript_merges_short_fragments_and_keeps_timestamps():
@@ -41,3 +41,16 @@ def test_segment_transcript_does_not_break_an_unfinished_sentence():
         "[00:00] A long sentence that is still not finished until this point.",
         "[00:18] The next sentence ends here.",
     ]
+
+
+def test_segment_transcript_caps_unpunctuated_cues():
+    transcript = segment_transcript([
+        {"start": 0, "end": 8, "text": "word " * 20},
+        {"start": 8, "end": 16, "text": "word " * 20},
+        {"start": 16, "end": 24, "text": "word " * 40},
+    ])
+
+    cue_texts = [line.split("] ", 1)[1] for line in transcript.splitlines()]
+
+    assert len(cue_texts) > 1
+    assert all(len(text) <= MAX_SUBTITLE_CHARS for text in cue_texts)
