@@ -59,6 +59,8 @@ export function CommuteCast() {
   const lastVoiceRef = useRef(0);
   const speechStartedRef = useRef(0);
   const voiceChunks = useRef<Int16Array[]>([]);
+  const preVoiceChunks = useRef<Int16Array[]>([]);
+  const voiceCandidateRef = useRef(0);
   const resumeRef = useRef(false);
   const resumeTimer = useRef<number | null>(null);
 
@@ -237,8 +239,13 @@ export function CommuteCast() {
       analyser.fftSize = 1024; analyser.smoothingTimeConstant = .35;
       const processor = context.createScriptProcessor(4096, 1, 1);
       processor.onaudioprocess = (event) => {
-        if (voiceActiveRef.current && speakingRef.current && !voiceBusyRef.current) {
-          voiceChunks.current.push(resample(event.inputBuffer.getChannelData(0), context.sampleRate));
+        if (voiceActiveRef.current && !voiceBusyRef.current) {
+          const chunk = resample(event.inputBuffer.getChannelData(0), context.sampleRate);
+          if (speakingRef.current) voiceChunks.current.push(chunk);
+          else {
+            preVoiceChunks.current.push(chunk);
+            if (preVoiceChunks.current.length > 4) preVoiceChunks.current.shift();
+          }
         }
       };
       source.connect(analyser); source.connect(processor); processor.connect(context.destination);
@@ -253,7 +260,7 @@ export function CommuteCast() {
         let offset = 0;
         voiceChunks.current.forEach((chunk) => { joined.set(chunk, offset); offset += chunk.length; });
         voiceChunks.current = [];
-        if (joined.length > 2400) void submitVoice(joined);
+        if (joined.length > 14400) void submitVoice(joined);
         else setVoicePhase("active");
       };
       const monitor = () => {
@@ -263,17 +270,24 @@ export function CommuteCast() {
         for (const sample of samples) { const value = (sample - 128) / 128; energy += value * value; }
         const volume = Math.sqrt(energy / samples.length);
         const now = performance.now();
-        if (!speakingRef.current && !voiceBusyRef.current) {
+        if (!speakingRef.current && !voiceBusyRef.current && !voiceCandidateRef.current) {
           noiseFloor = noiseFloor * 0.985 + Math.min(volume, 0.012) * 0.015;
         }
-        const speechThreshold = Math.max(0.0045, noiseFloor * 2.1);
+        const speechThreshold = Math.max(0.007, noiseFloor * 2.8);
         const silenceThreshold = Math.max(0.0035, noiseFloor * 1.35);
         if (speakingRef.current && now - speechStartedRef.current > 12000) {
           finishSpeech();
         } else if (!voiceBusyRef.current && volume > speechThreshold) {
           if (!speakingRef.current) {
+            if (!voiceCandidateRef.current) voiceCandidateRef.current = now;
+            if (now - voiceCandidateRef.current < 220) {
+              vadFrame.current = requestAnimationFrame(monitor);
+              return;
+            }
             if (resumeTimer.current) clearTimeout(resumeTimer.current);
-            speakingRef.current = true; speechStartedRef.current = now; voiceChunks.current = [];
+            speakingRef.current = true; speechStartedRef.current = now;
+            voiceChunks.current = [...preVoiceChunks.current];
+            preVoiceChunks.current = [];
             if (audio.current && !audio.current.paused) resumeRef.current = true;
             audio.current?.pause(); setVoicePhase("listening"); setContentMode("discussion");
           }
@@ -285,6 +299,8 @@ export function CommuteCast() {
           if (silentFor > 700 && speakingFor > 300) {
             finishSpeech();
           }
+        } else {
+          voiceCandidateRef.current = 0;
         }
         vadFrame.current = requestAnimationFrame(monitor);
       };
