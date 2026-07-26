@@ -20,10 +20,10 @@ async function nearbyTranscript(url: string, position: number) {
   if (!result?.stream) return "";
   const cues = await new Response(result.stream).json() as TranscriptCue[];
   return cues
-    .filter((cue) => Math.abs(cue.start - position) <= 180)
+    .filter((cue) => Math.abs(cue.start - position) <= 90)
     .map((cue) => `${cue.speaker ? `${cue.speaker}: ` : ""}${cue.text}`)
     .join("\n")
-    .slice(0, 24000);
+    .slice(0, 10000);
 }
 
 function stepfunTurn(input: {
@@ -37,13 +37,14 @@ function stepfunTurn(input: {
   const realtimeUrl = process.env.STEPFUN_REALTIME_URL
     || "wss://api.stepfun.com/step_plan/v1/realtime";
 
-  return new Promise<{ audio: string; transcript: string }>((resolve, reject) => {
+  return new Promise<{ audio: string; transcript: string; question: string }>((resolve, reject) => {
     const socket = new WebSocket(
       `${realtimeUrl}?model=${encodeURIComponent(model)}`,
       { headers: { Authorization: `Bearer ${apiKey}` } },
     );
     const audioChunks: Buffer[] = [];
     let transcript = "";
+    let question = "";
     let started = false;
     const timeout = setTimeout(() => {
       socket.terminate();
@@ -56,6 +57,7 @@ function stepfunTurn(input: {
       else resolve({
         audio: Buffer.concat(audioChunks).toString("base64"),
         transcript: transcript.trim(),
+        question: question.trim(),
       });
     };
     socket.on("error", (error) => finish(error));
@@ -86,6 +88,19 @@ function stepfunTurn(input: {
         && typeof event.delta === "string"
       ) {
         transcript += event.delta;
+      } else if (
+        type === "conversation.item.input_audio_transcription.completed"
+        && typeof event.transcript === "string"
+      ) {
+        question = event.transcript;
+      } else if (type === "conversation.item.created") {
+        const item = event.item as {
+          role?: string;
+          content?: Array<{ transcript?: string; text?: string }>;
+        } | undefined;
+        if (item?.role === "user") {
+          question = item.content?.map((part) => part.transcript || part.text || "").join("") || question;
+        }
       } else if (type === "response.done") {
         finish();
       } else if (type === "error") {
@@ -112,7 +127,7 @@ export async function POST(request: Request) {
       audio: input.audio,
       voice: input.voice,
       instructions: [
-        "你是用户的播客共同收听者。用自然、简洁的中文语音回答，通常不超过20秒。",
+        "你是用户的播客共同收听者。用自然、简洁的中文语音回答，通常不超过10秒。",
         "先回应问题，再指出节目依据或值得继续思考之处。不要输出思考过程。",
         `节目：${episode.podcast_title} — ${episode.title}`,
         `当前位置附近字幕：\n${context || "暂无字幕"}`,
