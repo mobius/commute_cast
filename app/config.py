@@ -30,6 +30,26 @@ DEFAULT_PODCAST_FEEDS = [
     "https://feeds.megaphone.fm/CLS2859450455",
     "https://apple.dwarkesh-podcast.workers.dev/feed.rss",
     "https://lexfridman.com/feed/podcast/",
+    # AI and technology
+    "https://feeds.simplecast.com/6HKOhNgS",
+    "https://feeds.megaphone.fm/nopriors",
+    "https://feeds.transistor.fm/practical-ai-machine-learning-data-science-llm",
+    "https://feeds.megaphone.fm/RINTP3108857801",
+    "https://rss.libsyn.com/shows/123267/destinations/727317.xml",
+    "https://feeds.megaphone.fm/recodedecode",
+    "https://feeds.simplecast.com/JGE3yC0V",
+    # Investing and markets
+    "https://rss.libsyn.com/shows/127327/destinations/763774.xml",
+    "https://feeds.megaphone.fm/TCP6464651487",
+    "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/8a94442e-5a74-4fa2-8b8d-ae27003a8d6b/982f5071-765c-403d-969d-ae27003a8d83/podcast.rss",
+    "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/4e4cd910-40a1-4619-a5f3-ae2b0012ffff/5873a3cb-298f-40bc-b71f-ae2b0013000d/podcast.rss",
+    # Philosophy, psychology, and ideas
+    "https://feeds.megaphone.fm/theezrakleinshow",
+    "https://feeds.megaphone.fm/FSMI7575968096",
+    "https://feeds.simplecast.com/kwWc0lhf",
+    "https://feeds.simplecast.com/AuAxH_Bf",
+    "https://feeds.simplecast.com/wgl4xEgL",
+    "https://rss.libsyn.com/shows/137081/destinations/850607.xml",
 ]
 
 
