@@ -65,6 +65,7 @@ export function CommuteCast() {
   const resumeTimer = useRef<number | null>(null);
 
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [token, setToken] = useState("");
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [selected, setSelected] = useState<Episode | null>(null);
@@ -106,12 +107,26 @@ export function CommuteCast() {
     }
   }, [contentMode, turns]);
   useEffect(() => () => stopVoice(), []);
+  useEffect(() => {
+    const syncFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
 
   function toggleTheme() {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next);
     document.documentElement.dataset.theme = next;
     localStorage.setItem("commute-cast-theme", next);
+  }
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+      else setError("当前浏览器不支持网页全屏");
+    } catch {
+      setError("无法进入全屏，请检查浏览器权限");
+    }
   }
   async function openEpisode(episode: Episode) {
     const response = await fetch(`/api/episodes/${episode.id}/content`, { headers: authHeaders(token) });
@@ -335,7 +350,10 @@ export function CommuteCast() {
       <header className="player-head">
         <button className="quiet-button" onClick={closeEpisode}>返回</button>
         <div><small>{selected.podcast_title}</small><strong>{selected.title}</strong></div>
-        <button className="theme-button" onClick={toggleTheme}>{theme === "dark" ? "☀" : "☾"}</button>
+        <div className="header-actions">
+          <button className="theme-button" onClick={() => void toggleFullscreen()} aria-label={isFullscreen ? "退出全屏" : "进入全屏"}>{isFullscreen ? "⊙" : "⛶"}</button>
+          <button className="theme-button" onClick={toggleTheme}>{theme === "dark" ? "☀" : "☾"}</button>
+        </div>
       </header>
       <section className="caption-stage" aria-live="polite">
         {contentMode === "discussion" ? (
@@ -387,7 +405,10 @@ export function CommuteCast() {
 
   return (
     <main className="home-shell">
-      <button className="theme-button home-theme" onClick={toggleTheme}>{theme === "dark" ? "☀ 浅色" : "☾ 深色"}</button>
+      <div className="home-actions">
+        <button className="theme-button" onClick={() => void toggleFullscreen()}>{isFullscreen ? "⊙ 退出全屏" : "⛶ 全屏"}</button>
+        <button className="theme-button" onClick={toggleTheme}>{theme === "dark" ? "☀ 浅色" : "☾ 深色"}</button>
+      </div>
       <header className="home-head"><div><p className="eyebrow">YOUR MORNING LISTEN</p><h1>今天，听点<br /><em>真正值得的。</em></h1><p>内容由 Spark 每日预处理，语音输入由 StepFun 处理，讨论推理默认使用 DeepSeek。</p></div><aside><strong>云端播放服务</strong><small>DeepSeek · StepFun Realtime</small></aside></header>
       {error && <section className="access-panel"><span>{error}</span><input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="访问令牌" /><button onClick={() => { localStorage.setItem("commute-cast-access-token", token); load(token).catch((cause) => setError(cause.message)); }}>连接</button></section>}
       <section className="episode-list">{episodes.map((episode) => <article key={episode.id}><div><small>{episode.podcast_title} · {minutes(episode.duration_seconds)} · {Math.round(episode.score * 100)}% MATCH</small><h2>{episode.title}</h2><p>{episode.reason}</p><div className="tags">{episode.highlights?.map((item) => <span key={item}>{item}</span>)}</div></div><button onClick={() => openEpisode(episode).catch((cause) => setError(cause.message))}>播放这一期</button></article>)}</section>
