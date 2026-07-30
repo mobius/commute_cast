@@ -73,6 +73,7 @@ class Settings:
     max_episode_minutes: int
     recommendation_count: int
     candidate_lookback_days: int
+    analysis_retention_days: int
     llm_base_url: str
     llm_model: str
     llm_api_key: str
@@ -106,6 +107,7 @@ class Settings:
             max_episode_minutes=_int("MAX_EPISODE_MINUTES", 30),
             recommendation_count=_int("RECOMMENDATION_COUNT", 5),
             candidate_lookback_days=_int("CANDIDATE_LOOKBACK_DAYS", 14),
+            analysis_retention_days=max(1, _int("ANALYSIS_RETENTION_DAYS", 10)),
             llm_base_url=legacy_ai.base_url,
             llm_model=legacy_ai.model,
             llm_api_key=legacy_ai.api_key,

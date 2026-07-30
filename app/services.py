@@ -5,7 +5,7 @@ import json
 import logging
 import mimetypes
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date as date_value, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -33,6 +33,45 @@ _pretranscription_status: dict[str, object] = {
 
 def today_local() -> str:
     return datetime.now(ZoneInfo(settings.timezone)).date().isoformat()
+
+
+def prune_analyzed_content(
+    retention_days: int | None = None,
+    reference_date: str | None = None,
+) -> dict[str, object]:
+    """Keep complete recommendation analysis for the most recent N calendar days."""
+    days = max(1, retention_days or settings.analysis_retention_days)
+    current = date_value.fromisoformat(reference_date or today_local())
+    cutoff = (current - timedelta(days=days - 1)).isoformat()
+    with session() as conn:
+        old_episode_rows = conn.execute(
+            "SELECT DISTINCT episode_id FROM recommendations WHERE recommendation_date < ?",
+            (cutoff,),
+        ).fetchall()
+        old_episode_ids = [int(row["episode_id"]) for row in old_episode_rows]
+        deleted = conn.execute(
+            "DELETE FROM recommendations WHERE recommendation_date < ?",
+            (cutoff,),
+        ).rowcount
+        cleared = 0
+        if old_episode_ids:
+            placeholders = ",".join("?" for _ in old_episode_ids)
+            cleared = conn.execute(
+                f"""
+                UPDATE episodes SET transcript = '', chapters = ''
+                WHERE id IN ({placeholders})
+                  AND NOT EXISTS (
+                    SELECT 1 FROM recommendations r WHERE r.episode_id = episodes.id
+                  )
+                """,
+                old_episode_ids,
+            ).rowcount
+    return {
+        "retention_days": days,
+        "cutoff": cutoff,
+        "recommendations_deleted": deleted,
+        "episode_caches_cleared": cleared,
+    }
 
 
 def segment_transcript(raw_segments: list[dict[str, object]]) -> str:
@@ -299,6 +338,7 @@ async def generate_recommendations(force: bool = False) -> dict[str, object]:
 async def morning_job() -> None:
     await refresh_feeds()
     await generate_recommendations(force=True)
+    prune_analyzed_content()
     start_pretranscription()
 
 
