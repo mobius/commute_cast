@@ -7,6 +7,7 @@
 - RSS 抓取与 SQLite 去重，支持 Podcasting 2.0 `<podcast:transcript>`（VTT、SRT、JSON、纯文本）。
 - DeepSeek 使用环境变量 `LLM_BASE_URL` 指向的 OpenAI-compatible 接口，默认模型为 `deepseek-v4-flash-dspark`。
 - 每天 08:00（默认 `Asia/Shanghai`）自动刷新、分析并生成 5 个候选；可选 ntfy 推送。
+- 最近 10 天的推荐分析、字幕与章节会完整保留；更早的分析缓存自动清理。
 - 内置一组偏投资、AI、科技和人生哲学的英文 RSS；节目卡片显示时长，由用户自行选择短节目或长节目。
 - 喜欢、不喜欢、跳过、完播记录会作为下一次 AI 排序的反馈。
 - 响应式 Web 播放器/PWA；选中没有逐字稿的节目时，可按需用 OpenAI 转录补齐讨论上下文。
@@ -74,6 +75,7 @@ docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./commutecast
 - `/api/health` 会检查 DeepSeek 模型是否真实出现在 `/v1/models`，并显示下一次调度时间。
 - 手动执行完整晨间任务：`POST /api/jobs/morning`。
 - 数据保存在 `./data/commute-cast.db`，备份这个文件即可。
+- `ANALYSIS_RETENTION_DAYS` 控制已分析内容的保留天数，默认 `10`。
 - 只运行一个 Uvicorn worker；调度器内嵌于进程，多 worker 会导致重复执行。
 - 当前版本没有账户系统，应仅暴露在可信 HomeLab/VPN 中，或在现有反向代理前加 SSO。
 - 语音和转录会产生 OpenAI API 费用；只有主动选择节目/开启语音时才调用。DeepSeek 预分析完全走局域网。

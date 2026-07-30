@@ -62,6 +62,7 @@ class Settings:
     max_episode_minutes: int
     recommendation_count: int
     candidate_lookback_days: int
+    analysis_retention_days: int
     llm_base_url: str
     llm_model: str
     llm_api_key: str
@@ -85,6 +86,7 @@ class Settings:
             max_episode_minutes=_int("MAX_EPISODE_MINUTES", 30),
             recommendation_count=_int("RECOMMENDATION_COUNT", 5),
             candidate_lookback_days=_int("CANDIDATE_LOOKBACK_DAYS", 14),
+            analysis_retention_days=max(1, _int("ANALYSIS_RETENTION_DAYS", 10)),
             llm_base_url=os.getenv("LLM_BASE_URL", "http://llm.local:8888/v1").rstrip("/"),
             llm_model=os.getenv("LLM_MODEL", "deepseek-v4-flash-dspark"),
             llm_api_key=os.getenv("LLM_API_KEY", "local"),

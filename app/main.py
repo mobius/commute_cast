@@ -22,6 +22,7 @@ from .services import (
     generate_recommendations,
     morning_job,
     pretranscription_status,
+    prune_analyzed_content,
     refresh_feeds,
     start_pretranscription,
     today_local,
@@ -37,6 +38,8 @@ scheduler = AsyncIOScheduler(timezone=settings.timezone)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    cleanup = prune_analyzed_content()
+    logger.info("Analysis retention cleanup: %s", cleanup)
     scheduler.add_job(
         morning_job,
         CronTrigger(
@@ -110,6 +113,7 @@ async def public_config() -> dict[str, Any]:
         "timezone": settings.timezone,
         "daily_time": f"{settings.daily_hour:02d}:{settings.daily_minute:02d}",
         "max_episode_minutes": settings.max_episode_minutes,
+        "analysis_retention_days": settings.analysis_retention_days,
         "realtime_configured": bool(settings.local_voice_base_url),
         "realtime_model": settings.openai_realtime_model,
     }
@@ -171,8 +175,14 @@ async def recommend_now(force: bool = Query(default=True)) -> dict[str, object]:
 async def morning_now() -> dict[str, object]:
     refreshed = await refresh_feeds()
     recommended = await generate_recommendations(force=True)
+    cleanup = prune_analyzed_content()
     transcripts = start_pretranscription()
-    return {"refresh": refreshed, "recommend": recommended, "transcripts": transcripts}
+    return {
+        "refresh": refreshed,
+        "recommend": recommended,
+        "cleanup": cleanup,
+        "transcripts": transcripts,
+    }
 
 
 @app.post("/api/jobs/transcripts/today", status_code=202)
