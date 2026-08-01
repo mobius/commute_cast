@@ -11,7 +11,7 @@
       document.documentElement.dataset.theme = localStorage.getItem("commute-cast-theme")
         || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     </script>
-    <link rel="stylesheet" href="/static/styles.css?v=29" />
+    <link rel="stylesheet" href="/static/styles.css?v=30" />
   </head>
   <body>
     <header class="topbar">
@@ -48,7 +48,14 @@
             <p class="eyebrow">TODAY'S SHORTLIST</p>
             <h2 id="todayTitle">今日推荐</h2>
           </div>
-          <button id="refreshButton" class="secondary-button">刷新并重新分析</button>
+          <div class="recommendation-actions">
+            <nav class="date-navigation" aria-label="推荐日期">
+              <button id="previousDay" class="secondary-button" type="button" aria-label="查看前一天推荐">← 前一天</button>
+              <span id="datePosition" aria-live="polite">最近 10 天</span>
+              <button id="nextDay" class="secondary-button" type="button" aria-label="查看后一天推荐">后一天 →</button>
+            </nav>
+            <button id="refreshButton" class="secondary-button">刷新并重新分析</button>
+          </div>
         </div>
         <div id="notice" class="notice" hidden></div>
         <div id="recommendations" class="recommendation-grid" aria-live="polite">
@@ -149,6 +156,6 @@
       </form>
     </dialog>
 
-    <script type="module" src="/static/app.js?v=31"></script>
+    <script type="module" src="/static/app.js?v=32"></script>
   </body>
 </html>

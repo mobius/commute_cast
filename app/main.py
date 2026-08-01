@@ -143,9 +143,30 @@ def _decode_recommendation(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
+@app.get("/api/recommendations/dates")
+async def recommendation_dates() -> dict[str, Any]:
+    with session() as conn:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT recommendation_date
+            FROM recommendations
+            ORDER BY recommendation_date DESC
+            LIMIT ?
+            """,
+            (settings.analysis_retention_days,),
+        ).fetchall()
+    return {
+        "today": today_local(),
+        "retention_days": settings.analysis_retention_days,
+        "dates": [row["recommendation_date"] for row in rows],
+    }
+
+
 @app.get("/api/recommendations/today")
-async def recommendations_today() -> dict[str, Any]:
-    date = today_local()
+async def recommendations_today(
+    date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+) -> dict[str, Any]:
+    selected_date = date or today_local()
     with session() as conn:
         rows = conn.execute(
             """
@@ -156,9 +177,13 @@ async def recommendations_today() -> dict[str, Any]:
             FROM recommendations r JOIN episodes e ON e.id = r.episode_id
             WHERE r.recommendation_date = ? ORDER BY r.rank
             """,
-            (date,),
+            (selected_date,),
         ).fetchall()
-    return {"date": date, "recommendations": [_decode_recommendation(row) for row in rows]}
+    return {
+        "date": selected_date,
+        "today": today_local(),
+        "recommendations": [_decode_recommendation(row) for row in rows],
+    }
 
 
 @app.post("/api/jobs/refresh")

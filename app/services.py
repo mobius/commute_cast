@@ -5,6 +5,7 @@ import json
 import logging
 import mimetypes
 import re
+import tempfile
 from datetime import UTC, date as date_value, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -332,25 +333,56 @@ async def transcribe_episode(episode_id: int, force: bool = False) -> dict[str, 
     limit = settings.max_audio_download_mb * 1024 * 1024
     audio = bytearray()
     content_type = "audio/mpeg"
+    oversized_video = False
     async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15), follow_redirects=True) as client:
         async with client.stream("GET", episode["audio_url"]) as response:
             response.raise_for_status()
             declared = int(response.headers.get("content-length", "0") or 0)
             if declared > limit:
-                return {
-                    "episode_id": episode_id,
-                    "transcribed": False,
-                    "reason": f"音频超过 {settings.max_audio_download_mb} MB 上限",
-                }
-            content_type = response.headers.get("content-type", content_type).split(";", 1)[0]
-            async for chunk in response.aiter_bytes():
-                audio.extend(chunk)
-                if len(audio) > limit:
+                content_type = response.headers.get("content-type", content_type).split(";", 1)[0]
+                oversized_video = content_type.startswith("video/")
+                if not oversized_video:
                     return {
                         "episode_id": episode_id,
                         "transcribed": False,
                         "reason": f"音频超过 {settings.max_audio_download_mb} MB 上限",
                     }
+            if oversized_video:
+                # Avoid buffering a multi-gigabyte video in memory. ffmpeg reads
+                # the remote container and writes only a compact mono audio track.
+                pass
+            else:
+                content_type = response.headers.get("content-type", content_type).split(";", 1)[0]
+                async for chunk in response.aiter_bytes():
+                    audio.extend(chunk)
+                    if len(audio) > limit:
+                        return {
+                            "episode_id": episode_id,
+                            "transcribed": False,
+                            "reason": f"音频超过 {settings.max_audio_download_mb} MB 上限",
+                        }
+    if oversized_video:
+        with tempfile.NamedTemporaryFile(suffix=".mp3") as extracted:
+            process = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                "-i", str(episode["audio_url"]), "-vn", "-ac", "1", "-ar", "16000",
+                "-b:a", "48k", extracted.name,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                _, stderr = await asyncio.wait_for(process.communicate(), timeout=3600)
+            except TimeoutError:
+                process.kill()
+                await process.wait()
+                return {"episode_id": episode_id, "transcribed": False, "reason": "视频音轨提取超时"}
+            if process.returncode != 0:
+                detail = stderr.decode("utf-8", errors="replace").strip()[-300:]
+                logger.error("Audio extraction failed for episode %s: %s", episode_id, detail)
+                return {"episode_id": episode_id, "transcribed": False, "reason": "视频音轨提取失败"}
+            extracted.seek(0)
+            audio.extend(extracted.read())
+        content_type = "audio/mpeg"
     extension = mimetypes.guess_extension(content_type) or ".mp3"
     files = {"file": (f"episode{extension}", bytes(audio), content_type)}
     if settings.local_voice_base_url:
