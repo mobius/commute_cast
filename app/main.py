@@ -22,6 +22,7 @@ from .services import (
     generate_recommendations,
     morning_job,
     pretranscription_status,
+    publish_daily_to_vercel,
     prune_analyzed_content,
     refresh_feeds,
     start_pretranscription,
@@ -218,6 +219,11 @@ async def transcripts_today_start() -> dict[str, object]:
 @app.get("/api/jobs/transcripts/status")
 async def transcripts_status() -> dict[str, object]:
     return pretranscription_status()
+
+
+@app.post("/api/jobs/publish")
+async def publish_now(date: str | None = Query(default=None)) -> dict[str, object]:
+    return await publish_daily_to_vercel(date)
 
 
 @app.post("/api/feedback", status_code=201)

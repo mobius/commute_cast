@@ -75,6 +75,8 @@ class Settings:
     podcast_feeds: list[str]
     ntfy_url: str
     public_base_url: str
+    vercel_publish_url: str
+    vercel_upload_secret: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -101,6 +103,8 @@ class Settings:
             podcast_feeds=_csv("PODCAST_FEEDS") or DEFAULT_PODCAST_FEEDS,
             ntfy_url=os.getenv("NTFY_URL", ""),
             public_base_url=os.getenv("PUBLIC_BASE_URL", "http://localhost:8787").rstrip("/"),
+            vercel_publish_url=os.getenv("VERCEL_PUBLISH_URL", "").rstrip("/"),
+            vercel_upload_secret=os.getenv("VERCEL_UPLOAD_SECRET", ""),
         )
 
 

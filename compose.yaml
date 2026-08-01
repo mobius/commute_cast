@@ -8,6 +8,12 @@ services:
         required: false
     environment:
       DATABASE_PATH: /data/commute-cast.db
+      VERCEL_PUBLISH_URL: ${VERCEL_PUBLISH_URL:-}
+      VERCEL_UPLOAD_SECRET: ${VERCEL_UPLOAD_SECRET:-}
+      http_proxy: ${http_proxy:-}
+      https_proxy: ${https_proxy:-}
+      all_proxy: ${all_proxy:-}
+      no_proxy: ${no_proxy:-localhost,127.0.0.1,llm.local,voice.local}
     volumes:
       - ./data:/data
     ports:

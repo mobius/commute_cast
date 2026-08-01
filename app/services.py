@@ -20,6 +20,9 @@ from .llm import chapterize_transcript, rank_episodes
 logger = logging.getLogger(__name__)
 MAX_SUBTITLE_CHARS = 120
 MAX_SUBTITLE_SECONDS = 30
+TIMED_TRANSCRIPT_RE = re.compile(
+    r"^\[(\d+):(\d{2})(?:\.(\d+))?\]\s*(?:\{([^}]+)\}\s*)?(.+)$"
+)
 _pretranscription_task: asyncio.Task[None] | None = None
 _pretranscription_status: dict[str, object] = {
     "running": False,
@@ -158,6 +161,73 @@ def segment_transcript(raw_segments: list[dict[str, object]]) -> str:
             if speaker:
                 previous_speaker = speaker
     return "\n".join(lines)
+
+
+def transcript_cues(transcript: str) -> list[dict[str, object]]:
+    cues: list[dict[str, object]] = []
+    active_speaker = ""
+    for line in transcript.splitlines():
+        match = TIMED_TRANSCRIPT_RE.match(line.strip())
+        if not match:
+            continue
+        if match.group(4):
+            active_speaker = match.group(4)
+        start = int(match.group(1)) * 60 + int(match.group(2))
+        if match.group(3):
+            start += float(f"0.{match.group(3)}")
+        cues.append({"start": start, "text": match.group(5).strip(), "speaker": active_speaker})
+    for index, cue in enumerate(cues[:-1]):
+        cue["end"] = cues[index + 1]["start"]
+    return cues
+
+
+def build_vercel_payload(date: str) -> dict[str, object]:
+    with session() as conn:
+        rows = conn.execute(
+            """
+            SELECT r.rank, r.score, r.reason, r.highlights,
+                   e.id, e.podcast_title, e.title, e.description, e.audio_url,
+                   e.image_url, e.duration_seconds, e.published_at, e.transcript, e.chapters
+            FROM recommendations r JOIN episodes e ON e.id = r.episode_id
+            WHERE r.recommendation_date = ? ORDER BY r.rank
+            """,
+            (date,),
+        ).fetchall()
+    return {
+        "date": date,
+        "episodes": [
+            {
+                "source_id": row["id"],
+                "podcast_title": row["podcast_title"],
+                "title": row["title"],
+                "description": row["description"],
+                "audio_url": row["audio_url"],
+                "image_url": row["image_url"],
+                "duration_seconds": row["duration_seconds"],
+                "published_at": row["published_at"],
+                "score": row["score"],
+                "reason": row["reason"],
+                "highlights": json.loads(row["highlights"] or "[]"),
+                "transcript": transcript_cues(row["transcript"] or ""),
+                "chapters": json.loads(row["chapters"] or "[]"),
+            }
+            for row in rows
+        ],
+    }
+
+
+async def publish_daily_to_vercel(date: str | None = None) -> dict[str, object]:
+    if not settings.vercel_publish_url or not settings.vercel_upload_secret:
+        return {"published": False, "reason": "Vercel publishing is not configured"}
+    payload = build_vercel_payload(date or today_local())
+    async with httpx.AsyncClient(timeout=httpx.Timeout(300, connect=15)) as client:
+        response = await client.post(
+            settings.vercel_publish_url,
+            headers={"Authorization": f"Bearer {settings.vercel_upload_secret}"},
+            json=payload,
+        )
+        response.raise_for_status()
+    return {"published": True, **response.json()}
 
 
 async def refresh_feeds() -> dict[str, object]:
@@ -515,6 +585,11 @@ async def pretranscribe_recommendations(date: str | None = None) -> None:
     finally:
         _pretranscription_status["running"] = False
         _pretranscription_status["current_episode_id"] = None
+    if settings.vercel_publish_url:
+        try:
+            await publish_daily_to_vercel(recommendation_date)
+        except Exception:
+            logger.exception("Publishing processed recommendations to Vercel failed")
 
 
 def start_pretranscription(date: str | None = None) -> dict[str, object]:
