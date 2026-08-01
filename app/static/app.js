@@ -88,6 +88,9 @@ const state = {
   activeSubtitle: -1,
   activeWord: -1,
   episodes: new Map(),
+  recommendationDates: [],
+  currentRecommendationDate: null,
+  today: null,
   chapters: [],
   activeChapter: -1,
 };
@@ -148,13 +151,37 @@ function cardTemplate(item) {
     </article>`;
 }
 
-async function loadRecommendations() {
+function updateDateNavigation() {
+  const index = state.recommendationDates.indexOf(state.currentRecommendationDate);
+  $("#previousDay").disabled = index <= 0;
+  $("#nextDay").disabled = index < 0 || index >= state.recommendationDates.length - 1;
+  $("#datePosition").textContent = index >= 0
+    ? `${index + 1} / ${state.recommendationDates.length}`
+    : "暂无历史";
+}
+
+async function loadRecommendationDates(preferredDate = null) {
+  const data = await api("/api/recommendations/dates");
+  state.today = data.today;
+  state.recommendationDates = [...data.dates].reverse();
+  const target = preferredDate && state.recommendationDates.includes(preferredDate)
+    ? preferredDate
+    : (state.recommendationDates.includes(data.today)
+      ? data.today
+      : state.recommendationDates.at(-1) || data.today);
+  await loadRecommendations(target);
+}
+
+async function loadRecommendations(date = state.currentRecommendationDate) {
   const container = $("#recommendations");
   try {
-    const data = await api("/api/recommendations/today");
-    $("#todayTitle").textContent = `${data.date} 的推荐`;
+    const query = date ? `?date=${encodeURIComponent(date)}` : "";
+    const data = await api(`/api/recommendations/today${query}`);
+    state.currentRecommendationDate = data.date;
+    $("#todayTitle").textContent = data.date === data.today ? "今日推荐" : `${data.date} 的推荐`;
+    updateDateNavigation();
     if (!data.recommendations.length) {
-      container.innerHTML = `<div class="empty-state">今天还没有推荐。先在“设置”中填写偏好和 RSS，然后点击“刷新并重新分析”。</div>`;
+      container.innerHTML = `<div class="empty-state">这一天没有保存的推荐。</div>`;
       return;
     }
     state.episodes = new Map(data.recommendations.map((item) => [String(item.id), item]));
@@ -640,7 +667,7 @@ $("#settingsForm").addEventListener("submit", async (event) => {
     $("#saveStatus").textContent = "正在抓取并分析，可能需要一两分钟…";
     await api("/api/jobs/morning", { method: "POST" });
     $("#settingsDialog").close();
-    await loadRecommendations();
+    await loadRecommendationDates();
   } catch (error) {
     $("#saveStatus").textContent = `失败：${error.message}`;
   }
@@ -656,7 +683,7 @@ $("#refreshButton").addEventListener("click", async () => {
       $("#notice").hidden = false;
       $("#notice").textContent = `${result.refresh.errors.length} 个 RSS 抓取失败，其余内容已继续处理。`;
     }
-    await loadRecommendations();
+    await loadRecommendationDates();
   } catch (error) {
     $("#notice").hidden = false;
     $("#notice").textContent = `刷新失败：${error.message}`;
@@ -667,6 +694,16 @@ $("#refreshButton").addEventListener("click", async () => {
 });
 
 $("#settingsButton").addEventListener("click", () => openSettings().catch((e) => alert(e.message)));
+$("#previousDay").addEventListener("click", () => {
+  const index = state.recommendationDates.indexOf(state.currentRecommendationDate);
+  if (index > 0) void loadRecommendations(state.recommendationDates[index - 1]);
+});
+$("#nextDay").addEventListener("click", () => {
+  const index = state.recommendationDates.indexOf(state.currentRecommendationDate);
+  if (index >= 0 && index < state.recommendationDates.length - 1) {
+    void loadRecommendations(state.recommendationDates[index + 1]);
+  }
+});
 document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
   button.addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
 });
@@ -699,4 +736,4 @@ window.addEventListener("popstate", () => {
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/static/sw.js").catch(() => {});
 setTheme(document.documentElement.dataset.theme);
 initializePlaybackSpeeds();
-await Promise.all([loadStatus(), loadRecommendations()]);
+await Promise.all([loadStatus(), loadRecommendationDates()]);
