@@ -11,7 +11,7 @@
       document.documentElement.dataset.theme = localStorage.getItem("commute-cast-theme")
         || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     </script>
-    <link rel="stylesheet" href="/static/styles.css?v=30" />
+    <link rel="stylesheet" href="/static/styles.css?v=31" />
   </head>
   <body>
     <header class="topbar">
@@ -21,6 +21,7 @@
       </a>
       <div class="top-actions">
         <span id="schedule" class="schedule">每天 08:00</span>
+        <a class="icon-button" href="#workingsetSection">工作集</a>
         <button class="icon-button theme-toggle" type="button" data-theme-toggle aria-label="切换为深色模式">深色</button>
         <button id="settingsButton" class="icon-button" aria-label="偏好与订阅设置">设置</button>
       </div>
@@ -40,6 +41,44 @@
             <small id="clusterModel">spark0 + spark1 · TP=2</small>
           </div>
         </aside>
+      </section>
+
+      <section id="workingsetSection" class="workingset-section" aria-labelledby="workingsetTitle">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">CLUSTER WORKINGSETS</p>
+            <h2 id="workingsetTitle">运行方案</h2>
+          </div>
+          <div class="workingset-actions">
+            <span id="workingsetExecutionMode" class="execution-mode">执行器读取中…</span>
+            <button id="refreshWorkingsets" class="secondary-button" type="button">刷新状态</button>
+          </div>
+        </div>
+        <div id="workingsetNotice" class="notice" hidden></div>
+        <div class="workingset-grid">
+          <article id="activeWorkingsetCard" class="active-workingset-card">
+            <p class="eyebrow">ACTIVE WORKINGSET</p>
+            <strong id="activeWorkingsetName">正在读取…</strong>
+            <span id="activeWorkingsetMeta">—</span>
+            <small id="activeWorkingsetDescription">—</small>
+          </article>
+          <div id="workingsetsList" class="workingsets-list" aria-live="polite">
+            <div class="empty-state">正在读取工作集…</div>
+          </div>
+        </div>
+        <article id="workingsetOperation" class="workingset-operation" hidden>
+          <div class="operation-heading">
+            <div>
+              <p class="eyebrow">SWITCH OPERATION</p>
+              <strong id="workingsetOperationTitle">切换操作</strong>
+            </div>
+            <span id="workingsetOperationStatus" class="operation-status">—</span>
+          </div>
+          <div class="operation-progress-track"><span id="workingsetOperationProgress"></span></div>
+          <p id="workingsetOperationMessage">—</p>
+          <div id="workingsetOperationEvents" class="operation-events"></div>
+          <button id="rollbackWorkingset" class="secondary-button" type="button" hidden>回滚到旧工作集</button>
+        </article>
       </section>
 
       <section class="list-section">
@@ -156,6 +195,6 @@
       </form>
     </dialog>
 
-    <script type="module" src="/static/app.js?v=32"></script>
+    <script type="module" src="/static/app.js?v=45"></script>
   </body>
 </html>

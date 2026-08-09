@@ -14,6 +14,7 @@ dependencies = [
   "httpx[socks]>=0.27,<1",
   "python-multipart>=0.0.9,<1",
   "uvicorn[standard]>=0.30,<1",
+  "websockets>=14,<16",
 ]
 
 [project.optional-dependencies]
@@ -24,8 +25,9 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 
 [tool.setuptools.packages.find]
-include = ["app*"]
+include = ["app*", "h3_agent*"]
 namespaces = false
 
 [tool.setuptools.package-data]
 app = ["static/*"]
+h3_agent = ["static/*"]

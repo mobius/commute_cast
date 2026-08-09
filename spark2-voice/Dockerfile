@@ -14,7 +14,10 @@ WORKDIR /srv
 COPY requirements.txt .
 RUN python3 -m pip install --no-cache-dir --timeout 120 \
       --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
-      -r requirements.txt
+      -r requirements.txt \
+    && python3 -m pip install --no-cache-dir --timeout 120 --no-deps \
+      --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+      qwen-tts==0.1.1
 COPY server.py .
 
 EXPOSE 8790

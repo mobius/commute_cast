@@ -14,3 +14,16 @@ under `./models`.
 
 Available voices are `Vivian`, `Serena`, `Uncle_Fu`, `Dylan`, `Eric`, `Ryan`,
 `Aiden`, `Ono_Anna`, and `Sohee`.
+
+## Next-generation sidecar
+
+`compose.next.yaml` starts a blue/green candidate on port `8791` without
+replacing the stable service on `8790`. It uses Qwen3-ASR 1.7B, the Qwen3
+ForcedAligner, Qwen3-TTS 1.7B, and optionally pyannote Community-1. If
+pyannote cannot be loaded (for example, its model terms have not been accepted
+for the supplied `HF_TOKEN`), speaker assignment falls back to WavLM.
+
+```bash
+docker compose -f compose.next.yaml up -d --build
+curl -fsS http://localhost:8791/health
+```

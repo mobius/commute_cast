@@ -16,6 +16,7 @@ services:
       no_proxy: ${no_proxy:-localhost,127.0.0.1,llm.local,voice.local}
     volumes:
       - ./data:/data
+      - ./config:/config:ro
     ports:
       - "8787:8787"
     networks:

@@ -554,7 +554,7 @@ async def pretranscribe_recommendations(date: str | None = None) -> None:
             """
             SELECT e.id
             FROM recommendations r JOIN episodes e ON e.id = r.episode_id
-            WHERE r.recommendation_date = ? AND (e.transcript = '' OR e.chapters = '')
+            WHERE r.recommendation_date = ? AND e.transcript = ''
             ORDER BY r.rank
             """,
             (recommendation_date,),
@@ -585,7 +585,7 @@ async def pretranscribe_recommendations(date: str | None = None) -> None:
     finally:
         _pretranscription_status["running"] = False
         _pretranscription_status["current_episode_id"] = None
-    if settings.vercel_publish_url:
+    if getattr(settings, "vercel_publish_url", ""):
         try:
             await publish_daily_to_vercel(recommendation_date)
         except Exception:

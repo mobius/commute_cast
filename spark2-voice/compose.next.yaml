@@ -1,0 +1,30 @@
+services:
+  voice-next:
+    build: .
+    container_name: spark2-voice-next
+    restart: unless-stopped
+    gpus: all
+    environment:
+      ASR_MODEL: Qwen/Qwen3-ASR-1.7B
+      ASR_BACKEND: qwen3
+      ASR_ALIGNER_MODEL: Qwen/Qwen3-ForcedAligner-0.6B
+      ASR_MAX_NEW_TOKENS: 4096
+      ASR_LANGUAGE: ""
+      DIARIZATION_MODEL: pyannote/speaker-diarization-community-1
+      SPEAKER_MODEL: microsoft/wavlm-base-plus-sv
+      TTS_MODEL: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+      TTS_DEFAULT_VOICE: Vivian
+      SUBTITLE_MAX_CHARS: 88
+      HF_HOME: /models/huggingface
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+      HF_TOKEN: ${HF_TOKEN:-}
+    ports:
+      - "8791:8790"
+    volumes:
+      - ./models:/models
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8790/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 15m

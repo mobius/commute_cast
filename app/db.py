@@ -63,6 +63,44 @@ CREATE TABLE IF NOT EXISTS feedback (
 
 CREATE INDEX IF NOT EXISTS idx_episodes_published ON episodes(published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_recommendations_date ON recommendations(recommendation_date, rank);
+
+CREATE TABLE IF NOT EXISTS workingset_runtime (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  active_id TEXT NOT NULL,
+  previous_id TEXT,
+  status TEXT NOT NULL DEFAULT 'idle',
+  operation_id TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workingset_operations (
+  id TEXT PRIMARY KEY,
+  target_id TEXT NOT NULL,
+  previous_id TEXT,
+  action TEXT NOT NULL,
+  status TEXT NOT NULL,
+  phase TEXT NOT NULL,
+  progress INTEGER NOT NULL DEFAULT 0,
+  message TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS workingset_operation_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  operation_id TEXT NOT NULL REFERENCES workingset_operations(id) ON DELETE CASCADE,
+  phase TEXT NOT NULL,
+  status TEXT NOT NULL,
+  message TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_workingset_operations_created
+  ON workingset_operations(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_workingset_events_operation
+  ON workingset_operation_events(operation_id, id);
 """
 
 
@@ -135,6 +173,36 @@ def init_db(path: Path | None = None) -> None:
                 "INSERT INTO profile(id, preferences, feed_urls, updated_at) VALUES(1, ?, ?, ?)",
                 (DEFAULT_PREFERENCES, json.dumps(settings.podcast_feeds, ensure_ascii=False), now_iso()),
             )
+        default_workingset = getattr(settings, "workingset_active", "deepseek-prod")
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO workingset_runtime
+              (id, active_id, status, updated_at)
+            VALUES (1, ?, 'idle', ?)
+            """,
+            (default_workingset, now_iso()),
+        )
+        conn.execute(
+            """
+            UPDATE workingset_operations
+            SET status = 'interrupted', phase = 'failed',
+                message = '应用在操作完成前重启',
+                error = 'operation interrupted by application restart',
+                updated_at = ?, finished_at = ?
+            WHERE status IN ('queued', 'running')
+            """,
+            (now_iso(), now_iso()),
+        )
+        conn.execute(
+            """
+            UPDATE workingset_runtime
+            SET status = CASE WHEN status = 'switching' THEN 'interrupted' ELSE status END,
+                operation_id = CASE WHEN status = 'switching' THEN NULL ELSE operation_id END,
+                updated_at = ?
+            WHERE id = 1
+            """,
+            (now_iso(),),
+        )
 
 
 def get_profile(conn: sqlite3.Connection) -> dict[str, Any]:

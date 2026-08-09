@@ -12,6 +12,18 @@ def _int(name: str, default: int) -> int:
         return default
 
 
+def _float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+def _optional_path(name: str) -> Path | None:
+    value = os.getenv(name, "").strip()
+    return Path(value) if value else None
+
+
 def _csv(name: str) -> list[str]:
     return [item.strip() for item in os.getenv(name, "").split(",") if item.strip()]
 
@@ -70,6 +82,12 @@ class Settings:
     openai_realtime_model: str
     openai_realtime_voice: str
     openai_transcription_model: str
+    realtime_provider: str
+    voice_stt_expected_text: str
+    stepfun_api_key: str
+    stepfun_realtime_url: str
+    stepfun_realtime_model: str
+    stepfun_realtime_voice: str
     local_voice_base_url: str
     max_audio_download_mb: int
     podcast_feeds: list[str]
@@ -77,6 +95,11 @@ class Settings:
     public_base_url: str
     vercel_publish_url: str
     vercel_upload_secret: str
+    workingsets_config_path: Path | None
+    workingset_active: str
+    workingset_execution_mode: str
+    workingset_gateway_url: str
+    node_agent_timeout_seconds: float
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -96,6 +119,14 @@ class Settings:
             openai_realtime_model=os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime"),
             openai_realtime_voice=os.getenv("OPENAI_REALTIME_VOICE", "cedar"),
             openai_transcription_model=os.getenv("OPENAI_TRANSCRIPTION_MODEL", "gpt-4o-mini-transcribe"),
+            realtime_provider=os.getenv("REALTIME_PROVIDER", "auto").strip().lower() or "auto",
+            voice_stt_expected_text=os.getenv("VOICE_STT_EXPECTED_TEXT", "").strip(),
+            stepfun_api_key=os.getenv("STEPFUN_API_KEY", os.getenv("stepfun_api_key", "")).strip(),
+            stepfun_realtime_url=os.getenv(
+                "STEPFUN_REALTIME_URL", "wss://api.stepfun.com/v1/realtime"
+            ).rstrip("/"),
+            stepfun_realtime_model=os.getenv("STEPFUN_REALTIME_MODEL", "stepaudio-2.5-realtime").strip(),
+            stepfun_realtime_voice=os.getenv("STEPFUN_REALTIME_VOICE", "linjiajiejie").strip(),
             local_voice_base_url=os.getenv(
                 "LOCAL_VOICE_BASE_URL", "http://voice.local:8790/v1"
             ).rstrip("/"),
@@ -105,6 +136,11 @@ class Settings:
             public_base_url=os.getenv("PUBLIC_BASE_URL", "http://localhost:8787").rstrip("/"),
             vercel_publish_url=os.getenv("VERCEL_PUBLISH_URL", "").rstrip("/"),
             vercel_upload_secret=os.getenv("VERCEL_UPLOAD_SECRET", ""),
+            workingsets_config_path=_optional_path("WORKINGSETS_CONFIG_PATH"),
+            workingset_active=os.getenv("WORKINGSET_ACTIVE", "deepseek-prod").strip() or "deepseek-prod",
+            workingset_execution_mode=os.getenv("WORKINGSET_EXECUTION_MODE", "disabled").strip().lower(),
+            workingset_gateway_url=os.getenv("WORKINGSET_GATEWAY_URL", "").rstrip("/"),
+            node_agent_timeout_seconds=max(1.0, _float("NODE_AGENT_TIMEOUT_SECONDS", 8.0)),
         )
 
 

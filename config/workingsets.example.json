@@ -1,0 +1,98 @@
+{
+  "nodes": [
+    {
+      "id": "spark0",
+      "name": "DGX Spark 0",
+      "agent_url": "http://spark0.home:8795",
+      "enabled": true
+    },
+    {
+      "id": "spark1",
+      "name": "DGX Spark 1",
+      "agent_url": "http://spark1.home:8795",
+      "enabled": true
+    },
+    {
+      "id": "spark2",
+      "name": "DGX Spark 2",
+      "agent_url": "http://spark2.home:8795",
+      "enabled": true
+    }
+  ],
+  "workingsets": [
+    {
+      "id": "deepseek-prod",
+      "name": "DeepSeek Flash 生产组",
+      "description": "当前 DeepSeek Flash 分布式服务，以及 Spark2 上的其他服务。",
+      "mode": "all_nodes",
+      "services": [
+        {
+          "id": "deepseek-flash",
+          "name": "DeepSeek Flash",
+          "kind": "llm",
+          "engine": "existing",
+          "model": "deepseek-v4-flash-0731",
+          "nodes": ["spark0", "spark1"],
+          "endpoint": "http://llm.local:8888/v1",
+          "health_path": "/models"
+        },
+        {
+          "id": "spark2-other-services",
+          "name": "Spark2 其他服务",
+          "kind": "other",
+          "engine": "existing",
+          "model": "configured-on-node",
+          "nodes": ["spark2"],
+          "endpoint": ""
+        }
+      ],
+      "routes": {
+        "llm": "deepseek-flash"
+      }
+    },
+    {
+      "id": "minimax-h3-local",
+      "name": "MiniMax H3 本地三节点组",
+      "description": "三台 DGX Spark 各运行一个 MiniMax H3 + Turbo LoRA 服务。",
+      "mode": "all_nodes",
+      "services": [
+        {
+          "id": "minimax-h3-spark0",
+          "name": "MiniMax H3 · Spark0",
+          "kind": "video",
+          "engine": "sol-engine",
+          "model": "MiniMax-H3",
+          "lora": "minimax-h3-turbo",
+          "nodes": ["spark0"],
+          "port": 8890,
+          "endpoint": "http://spark0.home:8890"
+        },
+        {
+          "id": "minimax-h3-spark1",
+          "name": "MiniMax H3 · Spark1",
+          "kind": "video",
+          "engine": "sol-engine",
+          "model": "MiniMax-H3",
+          "lora": "minimax-h3-turbo",
+          "nodes": ["spark1"],
+          "port": 8890,
+          "endpoint": "http://spark1.home:8890"
+        },
+        {
+          "id": "minimax-h3-spark2",
+          "name": "MiniMax H3 · Spark2",
+          "kind": "video",
+          "engine": "sol-engine",
+          "model": "MiniMax-H3",
+          "lora": "minimax-h3-turbo",
+          "nodes": ["spark2"],
+          "port": 8890,
+          "endpoint": "http://spark2.home:8890"
+        }
+      ],
+      "routes": {
+        "video": "minimax-h3-spark0"
+      }
+    }
+  ]
+}
